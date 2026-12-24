@@ -210,9 +210,12 @@ jobs:
           else python scripts/sheet.py frames_all sheet.jpg "$COLS" "$FPS" "$STEP"; fi
       - name: Checks (feet + camera)
         run: |
-          echo "=== check_feet ==="; python scripts/check_feet.py frames_all/motion.json || true
-          echo "=== check_camera ==="; python scripts/check_camera.py frames_all/motion.json || true
-          { echo "=== check_feet ==="; python scripts/check_feet.py frames_all/motion.json 2>&1 || true; echo "=== check_camera ==="; python scripts/check_camera.py frames_all/motion.json 2>&1 || true; } > checks.txt
+          if [ -f frames_all/motion.json ]; then
+            { echo "=== check_feet ==="; python scripts/check_feet.py frames_all/motion.json 2>&1 || true; echo "=== check_camera ==="; python scripts/check_camera.py frames_all/motion.json 2>&1 || true; } > checks.txt
+          else
+            echo "motion.json not requested for this run (stills only)" > checks.txt
+          fi
+          cat checks.txt
       - name: Make film
         if: ${{ inputs.make_film == 'true' }}
         run: |

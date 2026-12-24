@@ -8,8 +8,8 @@
 //   sparks(o,d,t)    small lights in the air: rain, lamp beam, boat lantern, drops, dust
 // One Umbrella: a tiny robot lighthouse keeper, his glowing flower Sunny, a storm, and one red umbrella.
 
-uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater;
-uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uUmbPos;
+uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater, uFlame;
+uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uUmbPos, uFlamePos;
 uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn, uUmbM;
 uniform vec4 uFace;      // open, sad, happy, bright
 uniform vec2 uGaze;      // where he looks
@@ -57,7 +57,7 @@ float waveH(vec2 p) {
   float a = mix(.040, .125, uStorm);
   return a * (sin(p.x * .9 + uTime * 1.25) * .62 + sin(p.y * 1.25 - uTime * 1.05 + p.x * .45) * .42 + .34 * sin((p.x + p.y) * 2.1 + uTime * 2.1));
 }
-vec3 boatPos() { return vec3(-1.4, waveH(vec2(-1.4, -11.)) + .10 * sin(uTime * 1.25 + .7), -11.); }
+vec3 boatPos() { return vec3(3.6, waveH(vec2(3.6, -11.5)) + .10 * sin(uTime * 1.25 + .7), -11.5); }
 
 const vec4 BOULDERS[5] = vec4[](vec4(-1.85, .36, 1.85, .42), vec4(2.62, .26, -.95, .38), vec4(-2.55, .26, -1.05, .34), vec4(.55, .24, 2.72, .30), vec4(-.35, .26, 2.55, .28));
 vec2 place(vec3 p) {
@@ -213,7 +213,7 @@ void lightSDF(vec3 p, inout vec2 r) {
   float dRect = sdRBox(vec3(p.x, p.y - .86, 0.), vec3(.26, .42, 0.), .02);
   float arch = max(length(dp - vec2(0., 1.24)) - .26, 0.);
   float door2 = min(dRect, arch);                  // 2D shape, extruded below
-  float door = max(door2, abs(p.z - 1.045) - .085) * .85;
+  float door = max(door2, abs(p.z - .975) - .155) * .85;
   add(r, door, WOOD);
   add(r, (length(vec2(length(vec2(p.x, p.y - 1.0)) - .055, p.z - 1.135)) - .012) * .9, IRON);
   // round window above the door
@@ -352,9 +352,9 @@ Mat material(vec3 p, vec3 n, float id) {
     vec3 q = p - uLight; float up = clamp(length(q) / .22, 0., 1.);
     float vein = .72 + .28 * sin(atan(dot(q, cross(vec3(0, 1, 0), vec3(.2, .82, .53))), dot(q, vec3(.2, .82, .53))) * 44.) * up;
     m.color = vec3(.42, .26, .08); m.rough = .38; m.thin = .55;
-    m.emit = mix(vec3(1., .66, .22), vec3(1., .36, .07), up) * vein * (.30 + 2.05 * uGlow) * (.92 + .12 * uBloom);
+    m.emit = mix(vec3(1., .64, .20), vec3(1., .34, .06), up) * vein * (.28 + 1.80 * uGlow) * (.92 + .12 * uBloom);
   } else if (id == SEED) {
-    m.color = vec3(.4, .25, .1); m.emit = vec3(1., .64, .24) * (.35 + 4.8 * uGlow);
+    m.color = vec3(.4, .25, .1); m.emit = vec3(1., .62, .22) * (.35 + 3.9 * uGlow);
   } else if (id == STEM) {
     m.color = vec3(.085, .15, .045); m.rough = .4; m.thin = .55;
   } else if (id == LEAF) {
@@ -418,7 +418,12 @@ Mat material(vec3 p, vec3 n, float id) {
     m.color = mix(vec3(.085, .032, .026), vec3(.07, .05, .03), smoothstep(.45, .65, noise(p * 6.))); m.rough = .4; m.wet = .08;
   } else if (id == BOATLAMP) {
     float fl = .85 + .15 * sin(uTime * 9. + sin(uTime * 3.));
-    m.color = vec3(.5, .3, .1); m.emit = vec3(1., .56, .20) * (3.6 * fl);
+    m.color = vec3(.5, .3, .1); m.emit = vec3(1., .56, .20) * (4.2 * fl);
+  }
+  if (uFlame > .001) {
+    vec3 dv = p - uFlamePos; float d2 = dot(dv, dv);
+    float lam = max(dot(n, -dv * inversesqrt(d2 + 1e-4)), 0.);
+    m.emit += vec3(1., .54, .19) * uFlame * (lam * .9 / (d2 + .045) + .05 / (d2 + .07));
   }
   return m;
 }
@@ -501,7 +506,15 @@ vec3 sparks(vec3 o, vec3 d, float t) {
     vec3 v = bl - o; float k = dot(v, d), q = length(v - d * k);
     if (k > 0. && k < t) {
       float fl = .85 + .15 * sin(uTime * 9. + sin(uTime * 3.));
-      s += vec3(1., .56, .22) * (2.6 * fl) * exp(-k * FOG) * (smoothstep(.16, .05, q) + .012 / (q * q + .012));
+      s += vec3(1., .58, .24) * (4.4 * fl) * exp(-k * FOG) * (smoothstep(.22, .07, q) + .020 / (q * q + .014));
+    }
+  }
+  // the match flame in Bolt's hands at the lantern
+  if (uFlame > .001) {
+    vec3 v = uFlamePos - o; float k = dot(v, d), q = length(v - d * k);
+    if (k > 0. && k < t) {
+      float fl = .82 + .18 * sin(uTime * 31. + sin(uTime * 5.3) * 2.) * sin(uTime * 13.);
+      s += vec3(1., .60, .22) * uFlame * fl * exp(-k * FOG) * (smoothstep(.16, .045, q) * 2.6 + .014 / (q * q + .003) * 2.2 + smoothstep(.032, .010, q) * 7. * vec3(.5, .25, .05));
     }
   }
   // warm dust motes around Sunny
