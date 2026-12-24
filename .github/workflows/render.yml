@@ -189,6 +189,10 @@ jobs:
           pattern: frames-${{ inputs.out }}-*
           path: frames_all
           merge-multiple: true
+      - name: Flatten frames
+        run: |
+          if [ -d frames_all/out_frames ]; then mv frames_all/out_frames/*.jpg frames_all/ 2>/dev/null || true; rmdir frames_all/out_frames 2>/dev/null || true; fi
+          if [ -f frames_all/motion.json ]; then echo motion ok; fi
       - name: Inspect frames
         run: |
           ls frames_all | head -5; echo "count: $(ls frames_all/*.jpg 2>/dev/null | wc -l)"
