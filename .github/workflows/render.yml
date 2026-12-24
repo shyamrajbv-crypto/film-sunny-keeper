@@ -1,0 +1,219 @@
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'test (starter on CPU) or render (stills / film frames)'
+        default: 'render'
+        type: choice
+        options: [render, test]
+      out:
+        description: 'Output tag (e.g. sb1, film_v1)'
+        default: 'preview'
+      page:
+        default: 'film/index.html'
+      w:
+        default: '640'
+      h:
+        default: '360'
+      samples:
+        default: '8'
+      frames:
+        description: 'comma list of frames, or all'
+        default: '0'
+      total:
+        description: 'Total frames when frames=all'
+        default: '0'
+      shards:
+        description: 'Number of parallel runners'
+        default: '1'
+      motion:
+        description: 'Write motion.json (shard 0)'
+        default: 'false'
+      make_film:
+        default: 'false'
+      fps:
+        default: '24'
+      sound:
+        description: 'Optional wav to mux into the film'
+        default: ''
+      sheet_cols:
+        default: '5'
+      sheet_step:
+        description: 'Take every Nth still for the sheet (0 = all)'
+        default: '0'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: render-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: ${{ inputs.kind == 'test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chrome-${{ runner.os }}-v1
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pillow numpy
+          python -m playwright install --with-deps chrome
+      - name: Starter test on CPU (SwiftShader)
+        run: python scripts/test_starter.py --cpu
+
+  plan:
+    if: ${{ inputs.kind == 'render' }}
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - id: p
+        env:
+          SHARDS: ${{ inputs.shards }}
+        run: python -c "import json,os; print('shards=' + json.dumps(list(range(int(os.environ['SHARDS'])))))" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      PAGE: ${{ inputs.page }}
+      OUT: ${{ inputs.out }}
+      W: ${{ inputs.w }}
+      H: ${{ inputs.h }}
+      SAMPLES: ${{ inputs.samples }}
+      FRAMES: ${{ inputs.frames }}
+      TOTAL: ${{ inputs.total }}
+      SHARDS: ${{ inputs.shards }}
+      SHARD: ${{ matrix.shard }}
+      MOTION: ${{ inputs.motion }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chrome-${{ runner.os }}-v1
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pillow numpy
+          python -m playwright install --with-deps chrome
+      - name: Plan frames for this shard
+        run: |
+          python - <<'PY'
+          import os
+          mode = os.environ["FRAMES"]; total = int(os.environ["TOTAL"]); shards = int(os.environ["SHARDS"]); shard = int(os.environ["SHARD"])
+          if mode == "all":
+              fr = list(range(shard, total, shards))
+          else:
+              fr = [int(x) for x in mode.replace(" ", "").split(",") if x != ""]
+              fr = [f for i, f in enumerate(fr) if i % shards == shard]
+          open("framelist.txt", "w").write(",".join(map(str, fr)))
+          print(len(fr), "frames:", open("framelist.txt").read()[:300])
+          PY
+      - name: Render on CPU (SwiftShader)
+        run: |
+          LIST="$(cat framelist.txt)"
+          EXTRA=""
+          if [ "$MOTION" = "true" ] && [ "$SHARD" = "0" ]; then EXTRA="--motion motion.json"; fi
+          if [ -n "$LIST" ]; then python scripts/render.py "$PAGE" "out_frames" "$W" "$H" "$SAMPLES" "$LIST" $EXTRA --cpu; else echo "no frames for this shard"; fi
+          ls out_frames 2>/dev/null | wc -l
+      - name: Timing probe (info)
+        if: always()
+        run: ls -la out_frames 2>/dev/null | head -5 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames-${{ inputs.out }}-${{ matrix.shard }}
+          path: |
+            out_frames
+            motion.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  finalize:
+    needs: shard
+    if: ${{ always() && inputs.kind == 'render' }}
+    runs-on: ubuntu-latest
+    env:
+      OUT: ${{ inputs.out }}
+      MAKE_FILM: ${{ inputs.make_film }}
+      FPS: ${{ inputs.fps }}
+      SOUND: ${{ inputs.sound }}
+      COLS: ${{ inputs.sheet_cols }}
+      STEP: ${{ inputs.sheet_step }}
+      SAMPLES: ${{ inputs.samples }}
+      TOTAL: ${{ inputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow numpy
+      - name: Download all shard frames
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-${{ inputs.out }}-*
+          path: frames_all
+          merge-multiple: true
+      - name: Inspect frames
+        run: |
+          ls frames_all | head -5; echo "count: $(ls frames_all/*.jpg 2>/dev/null | wc -l)"
+          python - <<'PY'
+          import glob, os
+          fs = sorted(glob.glob("frames_all/*.jpg"))
+          if not fs: raise SystemExit("No frames arrived")
+          nums = sorted(int(os.path.splitext(os.path.basename(f))[0]) for f in fs)
+          missing = [i for i in range(nums[-1] + 1) if i not in set(nums)]
+          print("first", nums[0], "last", nums[-1], "missing", len(missing), missing[:10])
+          PY
+      - name: Contact sheet
+        run: |
+          if [ "$STEP" = "0" ]; then python scripts/sheet.py frames_all sheet.jpg "$COLS";
+          else python scripts/sheet.py frames_all sheet.jpg "$COLS" "$FPS" "$STEP"; fi
+      - name: Checks (feet + camera)
+        run: |
+          echo "=== check_feet ==="; python scripts/check_feet.py frames_all/motion.json || true
+          echo "=== check_camera ==="; python scripts/check_camera.py frames_all/motion.json || true
+          { echo "=== check_feet ==="; python scripts/check_feet.py frames_all/motion.json 2>&1 || true; echo "=== check_camera ==="; python scripts/check_camera.py frames_all/motion.json 2>&1 || true; } > checks.txt
+      - name: Make film
+        if: ${{ inputs.make_film == 'true' }}
+        run: |
+          if [ -n "$SOUND" ]; then python scripts/film.py frames_all "film_${OUT}.mp4" "$FPS" "$SOUND"; else python scripts/film.py frames_all "film_${OUT}.mp4" "$FPS"; fi
+      - name: Mobile copy (half size)
+        if: ${{ inputs.make_film == 'true' }}
+        run: ffmpeg -y -v error -i "film_${OUT}.mp4" -vf "scale=540:-2" -c:v libx264 -crf 20 -preset medium -c:a copy -movflags +faststart "film_${OUT}_mobile.mp4" && ls -la *.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ inputs.out }}
+          path: |
+            sheet.jpg
+            film_*.mp4
+            checks.txt
+            frames_all/motion.json
+          if-no-files-found: warn
+          retention-days: 30
