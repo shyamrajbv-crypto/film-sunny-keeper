@@ -39,7 +39,7 @@ on:
         description: 'Optional wav to mux into the film'
         default: ''
       backend:
-        description: 'CPU renderer: swiftshader or gl (Mesa llvmpipe)'
+        description: 'CPU renderer: swiftshader, gl, or xgl (Mesa llvmpipe under Xvfb)'
         default: 'swiftshader'
       sheet_cols:
         default: '5'
@@ -146,9 +146,10 @@ jobs:
           LIST="$(cat framelist.txt)"
           FLAGS="--cpu"; export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
           if [ "$BACKEND" = "gl" ]; then FLAGS="--gl"; fi
+          if [ "$BACKEND" = "xgl" ]; then FLAGS="--xgl"; PRE="xvfb-run -a -s \"-screen 0 1600x1000x24\""; fi
           EXTRA=""
           if [ "$MOTION" = "true" ] && [ "$SHARD" = "0" ]; then EXTRA="--motion motion.json"; fi
-          if [ -n "$LIST" ]; then python scripts/render.py "$PAGE" "out_frames" "$W" "$H" "$SAMPLES" "$LIST" $EXTRA $FLAGS; else echo "no frames for this shard"; fi
+          if [ -n "$LIST" ]; then $PRE python scripts/render.py "$PAGE" "out_frames" "$W" "$H" "$SAMPLES" "$LIST" $EXTRA $FLAGS; else echo "no frames for this shard"; fi
           ls out_frames 2>/dev/null | wc -l
       - name: Timing probe (info)
         if: always()
