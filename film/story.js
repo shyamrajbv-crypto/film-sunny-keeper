@@ -8,16 +8,17 @@ export const fps = 24, length = 52.4;
 
 export function start(ground, words) {
   const W = (name, d) => word(words, name, d);           // every action sits on its word (or a fallback if no voice)
+  const Wn = (name, n, d) => { const a = words.filter(w => w.w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "") == name); return a[n - 1]?.s ?? d; };
 
-  // ---- the words the actions sit on ----
+  // ---- the words the actions sit on (words said more than once use their count) ----
   const tStorm = W("storm", 12.8);                       // "Then, one night, the storm came."
   const tFlick = W("flickered", 18.29), tDark = W("dark", 19.41);
-  const tUmbrella = W("umbrella", 21.89), tClimb = W("climb", 24.54), tLampWord = W("lamp", 25.85);
-  const tLookFlower = W("flower", 28.0), tLookSea = W("dark", 29.48);
-  const tTuck = W("tucked", 31.57), tUnder = W("umbrella", 32.48), tClimbed = W("climbed", 33.52), tRain = W("rain", 34.2);
+  const tClimb = W("climb", 24.54);
+  const tLookFlower = Wn("flower", 2, 28.0), tLookSea = Wn("dark", 2, 29.48);
+  const tTuck = W("tucked", 31.57), tUnder = Wn("umbrella", 2, 32.48), tClimbed = W("climbed", 33.52), tRain = Wn("rain", 2, 34.2);
   const tWind = W("wind", 35.98), tMatch = W("match", 37.26), tShook = W("shook", 37.49), tCaught = W("caught", 39.04);
   const tBelow = W("below", 40.87), tSafe = W("safe", 42.13);
-  const tCameDown = W("down", 44.97), tSoaked = W("soaked", 45.27), tSunny2 = W("sunny", 47.172), tGolden = W("golden", 48.01), tSmiled = W("smiled", 50.04);
+  const tSoaked = W("soaked", 45.27), tSunny2 = Wn("sunny", 5, 47.17), tGolden = W("golden", 48.01), tSmiled = W("smiled", 50.04);
 
   // ---- places on the rock ----
   const S0 = [0.02, 1.66], S1 = [1.06, 1.58], S2 = [0.84, 1.08], S3 = [1.34, 0.25], S4 = [0.25, -1.45];
@@ -95,7 +96,6 @@ export function start(ground, words) {
     [44.20, dirTurn(S5, S5b)], [46.0, dirTurn(S5, S5b)], [46.15, dirTurn(S5b, S6)], [52.4, dirTurn(S5b, S6) - .12]];
   const turnWalk = t => mix(t, turnKey);
   const turnTop = t => bTurnBG + .10 * Math.sin((t - 36.) * 1.1);
-  const swayWorld = t => { const a = foot(0, t), b = foot(1, t); return (a.p[0] - b.p[0]) * 0 + 0; };
 
   // ---- 3. THE LAMP, THE STORM, THE FLOWER ----
   const lampOff = t => t < tFlick ? 1 : (t < tDark ? (noise(t * 17) > .42 && noise(t * 5.3 + 2) > .32 ? .95 : .12) : 0);
@@ -109,7 +109,7 @@ export function start(ground, words) {
   const storm = t => mix(t, [[0, 0], [tStorm - .7, 0], [tStorm + 1.5, 1], [tSafe, 1], [tSmiled, .72], [length, .6]]);
   const rain = t => mix(t, [[0, 0], [tStorm - .3, 0], [tStorm + 1.2, .55], [14.6, 1], [tSafe, 1], [tSmiled, .5], [length, .42]]);
   const flash = t => bump((t - 16.45) / .07) * .9 + bump((t - 16.72) / .09) * .55 + bump((t - 36.35) / .07) * .8 + bump((t - 36.62) / .1) * .45 + bump((t - 46.1) / .07) * .35;
-  const umbrellaOpen = t => ease(t, tUnder + .10, tUnder + .48);
+  const umbrellaOpen = t => ease(t, tUnder - .04, tUnder + .44);
   // Sunny: open, glowing; the storm beats her down; the umbrella saves her; at the end she turns to Bolt
   const sunnyDroop = t => mix(t, [[0, 0], [13.4, 0], [16.2, .42], [tUnder + .25, .52], [tUnder + .75, .04], [length, 0]]);
   const sunnyGlow = t => mix(t, [[0, .95], [5.8, .95], [6.5, 1.05], [8.0, 1.0], [9.4, 1.12], [13.5, 1.0], [17.2, .52], [tUnder + .3, .46],
@@ -129,9 +129,9 @@ export function start(ground, words) {
   const umbPlant = { p: U1, turn: 2.39, lean: .338, roll: .05 };
   const umbCarry = { p: [0.98, ground(0.98, 1.46) + .16, 1.34], turn: 1.9, lean: .25, roll: -.15 };
   function umbState(t) {
-    if (t < tUnder - .12) return umbIdle;
-    if (t < tUnder + .52) {
-      const k = ease(t, tUnder - .12, tUnder + .52), a = umbIdle, b = umbCarry, c = umbPlant;
+    if (t < tUnder - .42) return umbIdle;
+    if (t < tUnder + .58) {
+      const k = ease(t, tUnder - .42, tUnder + .58), a = umbIdle, b = umbCarry, c = umbPlant;
       // arc: idle -> carry -> plant
       const p = [0, 1, 2].map(i => a.p[i] * (1 - k) * (1 - k) + 2 * b.p[i] * k * (1 - k) + c.p[i] * k * k + Math.sin(Math.PI * k) * (i == 1 ? .10 : 0));
       return { p, turn: a.turn + near(b.turn - a.turn) * k + near(c.turn - b.turn) * k * k, lean: a.lean + (b.lean - a.lean) * Math.sin(Math.PI * k) * .8 + (c.lean - a.lean) * k * k, roll: b.roll * Math.sin(Math.PI * k) + c.roll * k * k };
@@ -191,13 +191,14 @@ export function start(ground, words) {
     const shield = bump((t - 14.9) / .35) + .8 * bump((t - 16.6) / .3);   // arm over the face in the rain
     const wet = ease(t, 44.3, 44.9) * (1 - ease(t, tGolden, tGolden + .9));
     const relax = mix(t, [[0, [.21, .06, .05]], [3.2, [.21, .06, .05]], [7.55, [.24, .15, .12]], [7.95, [.30, .30, .16]],
-                         [9.4, [.32, .32, .17]], [9.7, [.21, .08, .06]], [12.5, [.21, .06, .05]]], [.24, .18, .10]);
+                         [9.4, [.32, .32, .17]], [9.7, [.21, .08, .06]], [12.5, [.21, .06, .05]]]);
     let h = relax;
     h = mixArr(h, [.25 + .02 * Math.sin(t * 11), .38 + .02 * Math.sin(t * 9), .10], wave);
     h = mixArr(h, [.10, .34, .17], shield);
     h = mixArr(h, [.27, .20, .34], fetch);
     h = mixArr(h, [.25, .16, .26], carry);
-    h = mixArr(h, [.32 * (1 - .5 * holdCan), .12 + .16 * holdCan, .22 + .06 * holdCan], holdCan);   // reaching to the watering can
+    const can = holdCan(t);
+    h = mixArr(h, [.32 * (1 - .5 * can), .12 + .16 * can, .22 + .06 * can], can);   // reaching to the watering can
     h = mixArr(h, [.19, -.02, .07], wet);
     return h;
   }, .07, .11);
@@ -306,7 +307,7 @@ export function start(ground, words) {
       glow: sunnyGlow(t), expose: mix(t, [[0, 1.12], [11, 1.12], [tStorm + 1.2, 1.5], [tFlick, 1.55], [tDark + .3, 1.75], [tCaught - .2, 1.7], [tCaught + .2, 1.15], [tBelow, 1.18], [tGolden, 1.06], [length, 1.04]]),
       storm: storm(t), rain: rain(t), flash: flash(t), bloom: sunnyBloom(t), droop: sunnyDroop(t),
       umbOpen: umbrellaOpen(t), umbPos: st.p, umbM: turned(st.turn, st.lean, st.roll),
-      heart: heart(t), soak: mix(t, [[0, 0], [tSafe, 0], [45.4, 1], [tGolden + .9, .55], [length, .45]]), water: holdCan(t) * (topOn(t) ? 0 : 1),
+      heart: heart(t), soak: mix(t, [[0, 0], [tRain, 0], [tRain + 1.4, .35], [44.2, .6], [45.4, 1], [tGolden + .9, .55], [length, .45]]), water: holdCan(t) * (topOn(t) ? 0 : 1),
       light: sun, lamp: lamp(t),
       bodyPos, body: bodyM, headPos, head: headM, handL: handLw, handR: handRw,
       footL: stepOut[0], footR: stepOut[1], footLTurn: footLT, footRTurn: footRT,
