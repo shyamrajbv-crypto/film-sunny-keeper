@@ -132,7 +132,7 @@ jobs:
               if "," not in mode: mode = mode + ","
               fr = [int(x) for x in mode.replace(" ", "").split(",") if x != ""]
               fr = [f for i, f in enumerate(fr) if i % shards == shard]
-          open("framelist.txt", "w").write(",".join(map(str, fr)))
+          open("framelist.txt", "w").write((",".join(map(str, fr)) + ",") if fr else "")
           print(len(fr), "frames:", open("framelist.txt").read()[:300])
           PY
       - name: Render on CPU (SwiftShader)

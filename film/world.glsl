@@ -1,24 +1,27 @@
 // world.glsl: HOW THINGS LOOK. Nothing in here decides when something moves: story.js does.
-// The camera in index.html calls six things from this file. Keep their names, replace everything inside:
+// The camera in index.html calls six things from this file. Keep their names:
 //   ground(xz)       height of the ground. story.js reads it too, so feet always stand on it
 //   map(p)           distance to the nearest thing, and which thing it is
 //   material(p,n,id) colour, wetness and light of that thing
 //   sky(d)           the cold light from far away, and the colour of the fog
-//   lampColor()      the one warm light. Its place is uLight
-//   sparks(o,d,t)    small lights in the air
-// It also uses hash(), struct Mat and gShadow (true while it asks "does the lamp reach this point?").
-// Every number that story.js returns in pose() arrives here as a uniform with a "u" in front: glow -> uGlow.
+//   lampColor()      the one warm light. Its place is uLight (Sunny, the flower)
+//   sparks(o,d,t)    small lights in the air: rain, lamp beam, boat lantern, drops, dust
+// One Umbrella: a tiny robot lighthouse keeper, his glowing flower Sunny, a storm, and one red umbrella.
 
-uniform float uTime, uGlow, uBloom, uWake;
-uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uLeafB, uLeafC;
-uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn;
-uniform vec4 uDrop, uFace;      // uFace = open, sad, happy, bright
-uniform vec2 uGaze;             // where he looks: left-right, up-down, in radians
+uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uExpose, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater;
+uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uUmbPos;
+uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn, uUmbM;
+uniform vec4 uFace;      // open, sad, happy, bright
+uniform vec2 uGaze;      // where he looks
 
 const float FOG = .085;
 const vec3 WARM = vec3(1., .50, .16), COLD = vec3(.16, .30, .46);
-const float MOSS = 1., WATER = 2., STONE = 3., BARK = 4., CAP = 5., STALK = 6., GRASS = 7., PETAL = 8., STEM = 9., SEED = 10.,
-            SKIN = 11., EYE = 12., COAT = 13., LEAF = 14., ROOT = 15., DROP = 16.;
+
+// ids
+const float ROCK = 1., WATER = 2., IRON = 3., TOWER = 4., WOOD = 5., WINDOW = 6., PETAL = 7., SEED = 8., STEM = 9.,
+            CAN = 10., SOIL = 11., LEAF = 12., SKIN = 13., PLATE = 14., HEART = 15., EYE = 16., ANT = 17., LIMB = 18.,
+            HAND = 19., FOOT = 20., CANOPY = 21., STICK = 22., LAMP = 23., ROOF = 24., BOAT = 25., BOATLAMP = 26.,
+            FAR = 27., BOULDER = 28., WCAN = 29.;
 
 // ---------- small tools ----------
 float hash(ivec3 q) { uint n = uint(q.x) * 1597334677u ^ uint(q.y) * 3812015801u ^ uint(q.z) * 2798796415u; n = (n ^ (n >> 15)) * 2246822519u; n ^= n >> 13; return float(n >> 8) / 16777216.; }
@@ -34,210 +37,478 @@ float noise(vec3 p) {
 }
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
-float ball(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.) / length(p / (r * r)); }
-float stick(vec3 p, vec3 a, vec3 b, float ra, float rb) { vec3 q = p - a, d = b - a; float s = clamp(dot(q, d) / dot(d, d), 0., 1.); return length(q - d * s) - mix(ra, rb, s); }
+float ball(vec3 p, vec3 r) { vec3 k = p / r; return length(k) * (length(k) - 1.) / max(length(p / (r * r)), 1e-4); }
+float stick(vec3 p, vec3 a, vec3 b, float ra, float rb) { vec3 q = p - a, d = b - a; float s = clamp(dot(q, d) / max(dot(d, d), 1e-6), 0., 1.); return length(q - d * s) - mix(ra, rb, s); }
+float sdRBox(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - r; }
+float sdCylY(vec3 q, float r, float h) { vec2 d = vec2(length(q.xz) - r, abs(q.y) - h); return min(max(d.x, d.y), 0.) + length(max(d, 0.)); }
+float sdTorusY(vec3 q, float R, float r) { return length(vec2(length(q.xz) - R, q.y)) - r; }
 void add(inout vec2 r, float d, float id) { if (d < r.x) r = vec2(d, id); }
 
-// Distance to a bent line a-b-c, and how far along it (0 to 1). Used for the leaf and the petals.
-vec2 bend(vec2 p, vec2 a, vec2 b, vec2 c) {
-  vec2 u = b - a, v = a - 2. * b + c, w = a - p; float s = 0., best = 1e9;
-  for (int i = 0; i < 5; i++) { float k = float(i) / 4.; vec2 q = w + (2. * u + v * k) * k; float d = dot(q, q); if (d < best) best = d, s = k; }
-  for (int i = 0; i < 2; i++) { vec2 q = w + (2. * u + v * s) * s, g = u + v * s; s = clamp(s - dot(q, g) / max(2. * dot(g, g) + dot(q, v), .002), 0., 1.); }
-  return vec2(length(w + (2. * u + v * s) * s), s);
-}
-
-// ---------- the place: a forest floor at night, seen by somebody as small as a mushroom ----------
-const float LEVEL = -.09;                                    // height of the water in the puddle
+// ---------- the place: a bare rock in a cold gray sea ----------
+const float LEVEL = 0.;
 float ground(vec2 p) {
-  float h = .05 * sin(p.x * 1.1 + .5) * cos(p.y * .9) + .03 * sin(p.x * 2.3 + p.y * 1.7);
-  vec2 q = (p - vec2(.75, 1.15)) / vec2(1.0, .62); h -= .26 * exp(-dot(q, q) * 1.4);                 // the puddle
-  return h + .5 * smoothstep(1.2, 6., -p.y) + .25 * smoothstep(1.8, 4., abs(p.x + .4));
+  float h = .50 + .045 * sin(p.x * 1.7 + .4) * cos(p.y * 1.3 - .2) + .022 * sin(p.x * 3.3 + p.y * 2.6 + 1.);
+  vec2 fq = p - vec2(1.50, 1.32); h = mix(h, .50, exp(-dot(fq, fq) * 1.6));        // the flower shelf
+  vec2 dq = p - vec2(0., 2.6); h = mix(h, .47, .7 * exp(-dot(dq, dq) * .7));         // the path to the door
+  return mix(h, -.9, smoothstep(2.95, 4.10, length(p)));
 }
-const vec4 STONES[5] = vec4[](vec4(.95, .02, -.55, .34), vec4(1.55, -.02, .25, .24), vec4(-.15, -.10, .95, .17), vec4(.1, .0, -2.1, .42), vec4(.42, -.05, .55, .10));
-const vec4 SHROOMS[5] = vec4[](vec4(.62, .82, -1.05, .30), vec4(.98, .50, -1.2, .19), vec4(.36, .40, -.92, .13), vec4(-2.15, .66, .95, .25), vec4(-1.85, .36, 1.2, .15));  // x, height, z, size
-const vec3 TREES[7] = vec3[](vec3(-3.4, -4.6, .75), vec3(1.5, -6.2, .9), vec3(-.9, -8.5, .8), vec3(4.6, -4.4, .8), vec3(-6.5, -7.5, 1.1), vec3(4.4, -10., 1.1), vec3(-3.6, -12., 1.));
+float waveH(vec2 p) {
+  float a = mix(.040, .125, uStorm);
+  return a * (sin(p.x * .9 + uTime * 1.25) * .62 + sin(p.y * 1.25 - uTime * 1.05 + p.x * .45) * .42 + .34 * sin((p.x + p.y) * 2.1 + uTime * 2.1));
+}
+vec3 boatPos() { return vec3(-1.4, waveH(vec2(-1.4, -11.)) + .10 * sin(uTime * 1.25 + .7), -11.); }
 
+const vec4 BOULDERS[5] = vec4[](vec4(-1.85, .36, 1.85, .42), vec4(2.62, .26, -.95, .38), vec4(-2.55, .26, -1.05, .34), vec4(.55, .24, 2.72, .30), vec4(-.35, .26, 2.55, .28));
 vec2 place(vec3 p) {
-  float g = ground(p.xz), h = p.y - g; vec2 r = vec2(h, MOSS);
-  if (h < .3) {
-    r.x = h - .07 * noise(p.xz * 5.) * noise(p.xz * 13. + 9.) - .012 * noise(p.xz * 43.);
-    // moss: one small sprout in every cell
-    vec2 c = floor(p.xz / .055), f = p.xz - (c + .5) * .055; float k = hash(c), tall = (.022 + .05 * k * k) * smoothstep(-.10, 0., g - LEVEL - .03);
-    f -= (vec2(k, hash(c + 40.)) - .5) * (.02 + .3 * max(h, 0.));
-    add(r, max(length(f) - .011 * (1. - h / tall), h - tall) * .7, MOSS);
-    add(r, p.y - LEVEL, WATER);
-  }
-  // long grass, never where he walks and never in front of the camera
-  if (h < 1.) {
-    vec2 c = floor(p.xz / .3), m = (c + .5) * .3, f = p.xz - m; float k = hash(c + 70.);
-    float edge = .20 - max(abs(f.x), abs(f.y)), free = min(max(min(.55 * m.x - .55, -.9) - m.y, max(m.x - 2.4, -2.9 - m.x)), m.y + 6.);
-    float tall = (.25 + .72 * k * k) * smoothstep(0., .5, free) * step(.58, noise(m * .9 + 3.) + .25 * smoothstep(2., 4., length(m))) * step(LEVEL + .04, ground(m));
-    f -= (vec2(k, hash(c + 11.)) - .5) * .17 * (h * h / max(tall, .1) + .3) + .012 * h * sin(uTime * 1.3 + m.x * 3.);
-    float a = k * 40.; f *= mat2(cos(a), sin(a), -sin(a), cos(a));
-    if (tall > .1) add(r, max(length(f * vec2(1., 2.2)) - .024 * (1. - h / tall), h - tall) * .5, GRASS);
-    if (free > -.3) r.x = min(r.x, edge);                    // stop at the border of the cell, a neighbour may stand there
-  }
+  float g = ground(p.xz), h = p.y - g;
+  vec2 r = vec2(h * .72, ROCK);
+  // rough pebbles, small
+  if (h < .25) r.x += .012 * (noise(p.xz * 9.) - .5) * smoothstep(.25, .05, h);
+  // the sea
+  add(r, (p.y - waveH(p.xz)) * .78, WATER);
+  // boulders on the rock
   for (int i = 0; i < 5; i++) {
-    vec4 s = STONES[i]; vec3 q = p - s.xyz; float d = length(q) - s.w * 1.6;
-    if (d < .2) { d = ball(q, s.w * vec3(1.2, .8, 1.)); d += s.w * (.22 * noise(q * 2.2 / s.w + s.x) - .16) + .012 * noise(q * 26.); d = max(d, 0.) + min(d, 0.); }
-    add(r, d * .8, STONE);
-    s = SHROOMS[i]; q = p - vec3(s.x, ground(s.xz), s.z); d = length(q - vec3(0, s.y, 0)) - s.w * 2.;
-    if (length(q.xz) < s.w * 1.8) {
-      float lean = .10 * sin(s.x * 9.) * q.y / s.y; q.x -= lean * s.y;
-      add(r, stick(q, vec3(0, -.1, 0), vec3(0, s.y, 0), s.w * .30, s.w * .18) * .9, STALK);
-      q.y -= s.y - s.w * .1; float cap = smax(ball(q, s.w * vec3(1., .72, 1.)), -(q.y + .25 * s.w - .5 * dot(q.xz, q.xz) / s.w * .5), .03 * s.w + .01);
-      add(r, cap * .8, CAP);
-    } else r.x = min(r.x, length(q.xz) - s.w * 1.5);
+    vec4 s = BOULDERS[i]; vec3 q = p - vec3(s.x, ground(s.xy) + s.w * .45, s.z); float d = length(q) - s.w * 1.45;
+    if (d < .25) { d = ball(q, s.w * vec3(1.15, .78, 1.)); d += s.w * (.22 * noise(q * 2.5 / s.w + s.x) - .16); }
+    add(r, d * .8, BOULDER);
   }
-  // a big root over the scene, and trees that disappear in the fog
-  if (p.z > -1.2) { r.x = min(r.x, p.z + 1.7); return r; }      // nothing of the background is near: do not measure it
-  vec2 b = bend(p.xy, vec2(-4.6, -.6), vec2(-1.3, 4.1), vec2(3.6, -.7)); float z = p.z + 2.7 + .5 * sin(b.y * 5.);
-  float d = length(vec2(b.x, z)) - mix(.46, .24, b.y); if (d < .5) d += .10 * noise(vec3(b.y * 9., atan(z, p.y - 1.5) * 4., b.x * 3.)) + .03 * noise(p * vec3(9, 14, 14)) - .06;
-  add(r, d * .75, BARK);
-  for (int i = 0; i < 7; i++) {
-    vec3 t = TREES[i]; vec2 q = p.xz - t.xy; float a = atan(q.y, q.x), e = exp(-max(p.y - .3, 0.) * 1.1);
-    d = length(q) - t.z * (.62 + e * (.55 + .22 * sin(a * 5. + t.x))); if (d < .6) d += .14 * noise(vec3(a * 5., p.y * .8, t.x)) + .05 * noise(vec3(a * 16., p.y * 2.5, t.y)) - .09;
-    add(r, d * .7, BARK);
-    float s = i % 2 == 0 ? 1. : -1., y = 1.7 + fract(t.x * 3.7) * 1.2; vec3 b = p - vec3(t.x, y, t.y); b.y -= .25 * b.x * b.x * .5;      // one dead branch on every tree
-    add(r, min(stick(b, vec3(0), vec3(s * 1.7, .35, .5), .17, .03), stick(b, vec3(s * .8, .17, .24), vec3(s * 1.2, 1.1, .3), .06, .015)) * .7, BARK);
+  // two far sea stacks in the mist
+  if (p.z < -5.) {
+    vec3 c = p - vec3(8.2, 0., -10.8); float k = clamp(c.y / 2.7, 0., 1.);
+    float d = length(c.xz) - 1.95 * (1. - k) * (1. + .18 * sin(atan(c.z, c.x) * 3. + 1.)); d = max(d * .8, max(-c.y - .5, c.y - 2.7));
+    add(r, d * .8, FAR);
+    c = p - vec3(-9.6, 0., -8.6); k = clamp(c.y / 1.8, 0., 1.);
+    d = length(c.xz) - 1.45 * (1. - k) * (1. + .2 * sin(atan(c.z, c.x) * 4.)); d = max(d * .8, max(-c.y - .5, c.y - 1.8));
+    add(r, d * .8, FAR);
   }
   return r;
 }
 
-// ---------- the lamp: a night flower. Petals are thin and shine themselves, so they do not block its light ----------
-bool gShadow;
-const float FLOWER = .44;
-void flower(vec3 p, inout vec2 r) {
-  vec3 q = p - vec3(0, uLight.y - FLOWER - .07, 0); float d = length(q - vec3(0, .3, 0)) - .5; if (gShadow) return; if (d > .25) { r.x = min(r.x, d); return; }
-  add(r, stick(q, vec3(-.07, -.05, -.05), vec3(-.035, .2, -.02), .016, .013), STEM); add(r, stick(q, vec3(-.035, .2, -.02), vec3(0, FLOWER, 0), .013, .02), STEM);
-  for (int i = 0; i < 2; i++) { float s = float(i) * 2. - 1.; vec3 l = q; l.xz = mat2(.8, .6 * s, -.6 * s, .8) * l.xz; vec2 b = bend(vec2(l.x * s, l.y), vec2(0, -.02), vec2(.10, .26), vec2(.30, .10)); add(r, (length(vec2(b.x, max(abs(l.z) - .06 * sin(3.1 * b.y), 0.))) - .005) * .8, STEM); }
-  q.y -= FLOWER; float a = atan(q.z, q.x) + 1.2, w = 6.2832 / 6.;
-  for (int k = 0; k < 2; k++) {                             // two rings of petals, the inner one opens less
-    float o = uBloom * (1. - .45 * float(k)), t = a + w * .5 * float(k); t = (fract(t / w) - .5) * w; float R = length(q.xz);
-    vec2 b = bend(vec2(R * cos(t), q.y), vec2(.012, -.01), mix(vec2(.12, .05), vec2(.15, .02), o), mix(vec2(.01, .24), vec2(.24, .17), o));
-    float side = min(.075 * sin(3.0 * pow(b.y, .75)) + .006, R * .56);
-    add(r, (length(vec2(b.x, max(abs(R * sin(t)) - side, 0.))) - .005) * .7, PETAL);
+// ---------- Sunny: one yellow flower in a tin can ----------
+const vec3 CANB = vec3(1.52, .605, 1.30), SOILB = vec3(1.52, .712, 1.30);
+vec3 sunnyUp(vec3 p) { return uLight; }   // blossom centre comes straight from story.js (uLight)
+float sunnyBend(vec3 q, vec3 top, inout vec2 r) {
+  vec3 mid = mix(SOILB, top, .5) + vec3(.030, 0., .018);
+  add(r, stick(q, SOILB, mid, .021, .017) * .8, STEM);
+  add(r, stick(q, mid, top - normalize(top - mid) * .05, .017, .013) * .8, STEM);
+  // two leaves on the stem
+  vec3 l1 = q - (mid + vec3(.075, .01, .035)); l1.xz = mat2(.84, -.54, .54, .84) * l1.xz;
+  add(r, ball(l1, vec3(.105, .018, .048)), LEAF);
+  vec3 l2 = q - (mix(SOILB, top, .36) + vec3(-.065, .01, -.04)); l2.xz = mat2(.8, .6, -.6, .8) * l2.xz;
+  add(r, ball(l2, vec3(.085, .016, .040)), LEAF);
+  return r.x;
+}
+void flowerSDF(vec3 p, inout vec2 r) {
+  vec3 top = uLight;
+  float bd = length(p - vec3(1.52, 1.00, 1.30)) - .78;
+  if (bd > .22) { add(r, bd * .8, CAN); return; }
+  // the tin can, its rim and the soil
+  vec3 c = p - CANB;
+  add(r, sdCylY(c, .118, .105) * .9, CAN);
+  add(r, max(abs(length(c.xz) - .118) - .008, abs(c.y - .103) - .010) * .9, CAN);
+  if (c.y > -.02) {
+    add(r, max(length(c.xz) - .102, abs(c.y - .098) - .012) * .9, SOIL);
+    // the watering can sitting beside it
+    vec3 w = p - vec3(1.26, .575, 1.64);
+    float wc = sdCylY(w, .064, .075) * .9;
+    wc = min(wc, stick(p, vec3(1.26, .63, 1.64), vec3(1.13, .715, 1.48), .022, .012) * .85);
+    wc = min(wc, length(vec2(length((p - vec3(1.20, .63, 1.70)).xy) - .055, (p.z - 1.70))) - .011);
+    add(r, wc, WCAN);
   }
-  add(r, length(q - vec3(0, .06 + .03 * uBloom, 0)) - .036, SEED);
+  if (gShadow) return;
+  sunnyBend(p, top, r);
+  // blossom
+  vec3 bn = normalize(vec3(.20, .82, .53));
+  vec3 t1 = normalize(cross(vec3(0., 0., 1.), bn)), t2 = cross(bn, t1);
+  vec3 bq = p - top; float hh = dot(bq, bn);
+  vec3 lq = vec3(dot(bq, t1), dot(bq, t2), hh);
+  add(r, ball(lq, vec3(.072, .072, .050)), SEED);
+  for (int i = 0; i < 11; i++) {
+    float ang = float(i) * .5712 + .25 + .08 * sin(float(i) * 7.3);
+    vec3 rd = cos(ang) * t1 + sin(ang) * t2, sd = cross(bn, rd);
+    float rad = dot(bq, rd), side = dot(bq, sd);
+    float tipR = mix(.072, .205, uBloom), tipH = mix(.110, -.018, uBloom) * (.78 + .22 * hash(vec2(float(i), 3.)));
+    vec3 pl = vec3(rad, hh, side * 2.3);
+    float d = stick(pl, vec3(.052, 0., 0.), vec3(tipR, tipH, 0.), .036, .028) * .48;
+    add(r, d, PETAL);
+  }
 }
 
-// ---------- Pip: a sprout in a leaf coat. No mouth, no fingers ----------
-const vec3 EYEPOS = vec3(.175, .30, .285); const float EYESIZE = .135;
-vec3 eyeSpace(vec3 q) { return vec3(abs(q.x), q.yz) - EYEPOS; }
-float eyelid(vec3 e) {                                      // below 0 = the eye is visible here. This is where the four numbers of the face work
-  float top = mix(-.12, .13, uFace.x) - (uFace.y + .16 - .12 * uFace.z) * (.55 * e.x + .012), low = -.14 + uFace.z * (.105 - 6. * e.x * e.x);
+// ---------- Bolt: a small rust-orange robot. No mouth, no fingers ----------
+const vec3 EYEP = vec3(.076, .016, .140); const float EYES = .056;
+vec3 eyeSpace(vec3 q) { return vec3(abs(q.x), q.y, q.z) - EYEP; }
+float eyelid(vec3 e) {
+  float top = mix(-.047, .068, uFace.x) - (uFace.y + .22 - .14 * uFace.z) * (.42 * e.x + .006);
+  float low = -.064 + uFace.z * (.066 - 9. * e.x * e.x);
   return max(e.y - top, low - e.y);
 }
-void pip(vec3 p, inout vec2 r) {
-  float d = length(p - uBodyPos - vec3(.1, .45, 0)) - 1.2; if (d > .2) { r.x = min(r.x, d); return; }
-  vec3 q = (p - uHeadPos) * uHead;                          // head space: x = his left, y = up, z = where the face points
-  float skin = smin(ball(q - vec3(0, .33, 0), vec3(.44, .36, .40)), stick(q, vec3(0, .55, -.03), vec3(0, .77, -.03), .07, .022), .16);
-  vec3 e = eyeSpace(q); float lid = smax(length(e) - EYESIZE - .013, -eyelid(e), .014);
-  skin = smin(skin, lid, .035);
-  add(r, skin * .9, SKIN); add(r, length(e) - EYESIZE, EYE);
-  vec2 b = bend(q.yz, vec2(.74, -.03), uLeafB.yz, uLeafC.yz); float x = q.x - uLeafC.x * b.y * b.y;
-  float w = .15 * pow(max(sin(3.1416 * pow(b.y, .72)), 0.), .8);
-  add(r, (length(vec2(b.x, max(abs(x) - w, 0.))) - mix(.018, .006, min(b.y * 3., 1.))) * .75, LEAF);
+void bolt(vec3 p, inout vec2 r) {
+  float bd = length(p - uBodyPos - vec3(0., .30, 0.)) - .72;
+  if (bd > .18) { add(r, bd * .8, SKIN); return; }
+  vec3 q = (p - uBodyPos) * uBody;
+  add(r, sdRBox(q - vec3(0., .17, 0.), vec3(.165, .19, .115), .055) * .9, SKIN);                   // torso
+  add(r, ball(q - vec3(0., .145, .100), vec3(.078, .062, .030)), PLATE);                            // belly plate
+  add(r, length(q - vec3(0., .20, .124)) - .036, HEART);                                            // heart lamp
+  add(r, stick(q, vec3(0., .35, 0.), vec3(0., .45, 0.), .046, .046) * .9, LIMB);                    // neck
+  // head
+  vec3 h = (p - uHeadPos) * uHead;
+  float head = sdRBox(h, vec3(.185, .150, .150), .055);
+  vec3 e = eyeSpace(h);
+  float lid = smax(length(e) - EYES - .012, -eyelid(e), .015);
+  head = smin(head, lid, .018);
+  add(r, min(head, sdRBox(h - vec3(0., .004, .139), vec3(.158, .104, .022), .030)) * .9, SKIN);
+  add(r, length(e) - EYES, EYE);
+  vec3 ear = vec3(abs(h.x), h.y, h.z) - vec3(.196, .005, 0.);
+  add(r, ball(ear, vec3(.026, .044, .044)), LIMB);
+  // antenna, it droops when he is soaked
+  vec3 at = vec3(0., .150, -.012), am = vec3(.012, .255 - .045 * uSoak, -.032), ae = vec3(.030, .335 - .115 * uSoak, -.072);
+  add(r, stick(h, at, am, .014, .011) * .9, LIMB);
+  add(r, stick(h, am, ae, .011, .009) * .9, LIMB);
+  add(r, length(h - ae) - .028, ANT);
+  // arms
+  vec3 shL = uBodyPos + uBody * vec3(.205, .305, 0.), shR = uBodyPos + uBody * vec3(-.205, .305, 0.);
+  add(r, min(stick(p, shL, uHandL, .033, .029), stick(p, shR, uHandR, .033, .029)) * .85, LIMB);
+  add(r, min(length(p - uHandL) - .052, length(p - uHandR) - .052), HAND);
+  // legs and feet
+  vec3 hipL = uBodyPos + uBody * vec3(.085, -.02, 0.), hipR = uBodyPos + uBody * vec3(-.085, -.02, 0.);
+  vec3 ankL = uFootL + uFootLTurn * vec3(0., .075, -.055), ankR = uFootR + uFootRTurn * vec3(0., .075, -.055);
+  add(r, min(stick(p, hipL, ankL, .046, .040), stick(p, hipR, ankR, .046, .040)) * .85, LIMB);
+  vec3 f = (p - uFootL) * uFootLTurn, k = (p - uFootR) * uFootRTurn, fo = vec3(0., .045, -.035);
+  add(r, min(sdRBox(f - fo, vec3(.060, .040, .095), .032), sdRBox(k - fo, vec3(.060, .040, .095), .032)) * .9, FOOT);
+}
 
-  q = (p - uBodyPos) * uBody; float a = atan(q.x, q.z), h = clamp((q.y + .10) / .42, 0., 1.);
-  float fold = abs(fract(a * 7. / 6.2832) - .5) * 2.;       // seven leaves make the coat
-  d = length(q.xz) - mix(.265, .11, pow(h, .7)) + .035 * fold * (1. - .8 * h) ; d = smax(d, max(-.10 + .06 * fold * fold - q.y, q.y - .33), .02);
-  add(r, d * .8, COAT);
-  vec3 s = uBodyPos + uBody * vec3(.12, .20, .02), t = uBodyPos + uBody * vec3(-.12, .20, .02);
-  add(r, min(stick(p, s, uHandL, .036, .048), stick(p, t, uHandR, .036, .048)), ROOT);
-  vec3 f = (p - uFootL) * uFootLTurn, k = (p - uFootR) * uFootRTurn; const vec3 off = vec3(0, .048, -.045), size = vec3(.078, .052, .115);
-  float feet = min(ball(f - off, size), ball(k - off, size));
-  s = uBodyPos + uBody * vec3(.085, -.02, 0); t = uBodyPos + uBody * vec3(-.085, -.02, 0);
-  feet = smin(feet, min(stick(p, s, uFootL + uFootLTurn * vec3(0, .07, -.07), .055, .042), stick(p, t, uFootR + uFootRTurn * vec3(0, .07, -.07), .055, .042)), .04);
-  add(r, feet, ROOT);
+// ---------- the one umbrella: red, patched, opened over Sunny ----------
+float umbR(float y) { float k = clamp((1.30 - y) / .44, 0., 1.); return .640 * pow(k, .82); }
+void umbrellaSDF(vec3 p, inout vec2 r) {
+  float bd = length(p - (uUmbPos + uUmbM * vec3(0., .62, 0.))) - .90;
+  if (bd > .22) { add(r, bd * .8, CANOPY); return; }
+  vec3 q = (p - uUmbPos) * uUmbM;
+  float sh = stick(q, vec3(0., 0., 0.), vec3(0., 1.30, 0.), .017, .014);
+  sh = min(sh, length(vec2(length(q.xy - vec2(.045, .052)) - .052, q.z)) - .016);        // crooked handle
+  add(r, sh * .9, STICK);
+  add(r, length(q - vec3(0., 1.325, 0.)) - .022, STICK);
+  if (gShadow) return;                                                                   // thin cloth lets the light through
+  float rad = length(q.xz), ang = atan(q.z, q.x);
+  // closed: a long bundle around the shaft
+  float kc = clamp((q.y - .48) / .82, 0., 1.);
+  float rc = .050 * pow(sin(3.1416 * kc), .55) + .012;
+  float dClosed = max(abs(rad - rc) * .8 - .008, max(q.y - 1.30, .48 - q.y));
+  // open: a scalloped cone
+  float ro = umbR(q.y) * (1. - .05 * abs(sin(ang * 4.)));
+  float dOpen = max(abs(rad - ro) * .72 - .009, max(q.y - 1.30, .86 - q.y));
+  add(r, mix(dClosed, dOpen, uUmbOpen) * .85, CANOPY);
+}
+
+// ---------- the lighthouse ----------
+const vec3 PL = vec3(0., 4.86, 0.);
+float towerR(float y) { return mix(1.04, .68, clamp((y - .45) / 3.75, 0., 1.)); }
+void lightSDF(vec3 p, inout vec2 r) {
+  // tower
+  float R = towerR(p.y);
+  float d = max(length(p.xz) - R, max(p.y - 4.18, .20 - p.y)) * .86;
+  add(r, d, TOWER);
+  // door (on +z) and its frame
+  vec2 dp = vec2(p.x, p.y);
+  float dRect = sdRBox(vec3(p.x, p.y - .86, 0.), vec3(.26, .42, 0.), .02);
+  float arch = max(length(dp - vec2(0., 1.24)) - .26, 0.);
+  float door2 = min(dRect, arch);                  // 2D shape, extruded below
+  float door = max(door2, abs(p.z - 1.045) - .085) * .85;
+  add(r, door, WOOD);
+  add(r, (length(vec2(length(vec2(p.x, p.y - 1.0)) - .055, p.z - 1.135)) - .012) * .9, IRON);
+  // round window above the door
+  float wz = towerR(p.y) * .97;
+  float win = max(length(dp - vec2(0., 2.05)) - .125, abs(p.z - wz) - .030) * .85;
+  add(r, win, WINDOW);
+  add(r, max(abs(length(dp - vec2(0., 2.05)) - .145) - .028, abs(p.z - wz) - .045) * .85, IRON);
+  // gallery floor
+  add(r, sdCylY(p - vec3(0., 4.215, 0.), 1.02, .055) * .9, IRON);
+  // railing: 8 posts and two rings
+  add(r, sdTorusY(p - vec3(0., 4.505, 0.), .975, .020), IRON);
+  add(r, sdTorusY(p - vec3(0., 4.36, 0.), .975, .013), IRON);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * .7854 + .2; vec2 c = vec2(sin(a), cos(a)) * .975;
+    add(r, stick(p, vec3(c.x, 4.26, c.y), vec3(c.x, 4.51, c.y), .018, .016) * .9, IRON);
+  }
+  // lantern pedestal and lamp
+  add(r, sdCylY(p - vec3(0., 4.45, 0.), .125, .19) * .9, IRON);
+  add(r, length(p - PL) - .245, LAMP);
+  // lantern frame: 6 posts, top and bottom rings
+  for (int i = 0; i < 6; i++) {
+    float a = float(i) * 1.0472; vec2 c = vec2(sin(a), cos(a)) * .56;
+    add(r, stick(p, vec3(c.x, 4.26, c.y), vec3(c.x, 5.42, c.y), .028, .024) * .9, IRON);
+  }
+  add(r, sdTorusY(p - vec3(0., 5.42, 0.), .58, .035), IRON);
+  add(r, sdTorusY(p - vec3(0., 4.27, 0.), .57, .028), IRON);
+  // roof
+  vec3 rp = p - vec3(0., 5.42, 0.); float k = clamp(rp.y / .62, 0., 1.);
+  float roof = max((length(rp.xz) - .74 * (1. - k)) * .75, max(-rp.y - .02, rp.y - .62)) * .85;
+  add(r, roof, ROOF);
+  add(r, max((length(rp.xz) - .76) * .8, abs(rp.y) - .03) * .85, IRON);
+  add(r, length(p - vec3(0., 6.10, 0.)) - .055, IRON);
+  add(r, stick(p, vec3(0., 6.10, 0.), vec3(0., 6.34, 0.), .022, .008) * .9, IRON);
+}
+
+// ---------- the boat far out on the dark sea ----------
+void boatSDF(vec3 p, inout vec2 r) {
+  vec3 q = p - boatPos();
+  float hull = max(ball(q - vec3(0., .07, 0.), vec3(.72, .23, .27)), q.y - .18) * .85;
+  add(r, hull, BOAT);
+  add(r, sdRBox(q - vec3(-.14, .26, 0.), vec3(.17, .10, .13), .03) * .85, BOAT);
+  add(r, stick(q, vec3(.08, .15, 0.), vec3(.08, 1.12, 0.), .034, .022) * .85, BOAT);
+  add(r, stick(q, vec3(.08, .72, 0.), vec3(.52, .72, 0.), .045, .030) * .85, BOAT);
+  add(r, stick(q, vec3(.08, 1.06, 0.), vec3(.08, 1.04, .13), .016, .014) * .85, BOAT);
+  add(r, length(q - vec3(.08, .97, .14)) - .055, BOATLAMP);
 }
 
 vec2 map(vec3 p) {
-  vec2 r = place(p); flower(p, r); pip(p, r);
-  vec3 q = p - uDrop.xyz; add(r, smin(length(q) - uDrop.w, length(q - vec3(0, uDrop.w * 1.1, 0)) - uDrop.w * .35, uDrop.w), DROP);
+  vec2 r = place(p);
+  // lighthouse
+  float tb = length(p - vec3(0., 3.05, 0.)) - 3.95;
+  if (tb > .3) add(r, tb * .8, TOWER); else lightSDF(p, r);
+  // Bolt
+  float bb = length(p - uBodyPos - vec3(0., .30, 0.)) - .72;
+  if (bb > .18) add(r, bb * .8, SKIN); else bolt(p, r);
+  flowerSDF(p, r);
+  umbrellaSDF(p, r);
+  // boat
+  vec3 bp = boatPos(); float bt = length(p - bp - vec3(0., .45, 0.)) - 1.55;
+  if (bt > .3) add(r, bt * .8, BOAT); else boatSDF(p, r);
   return r;
 }
 
 // ---------- surfaces ----------
-struct Mat { vec3 color; float rough, wet, thin; vec3 emit; vec3 n; };   // thin = how much light passes through (leaf, skin)
+struct Mat { vec3 color; float rough, wet, thin; vec3 emit; vec3 n; };
 vec3 bump(vec3 n, vec3 p, float size, float amount) {
   p /= size; float k = noise(p); vec3 g = vec3(noise(p + vec3(.1, 0, 0)), noise(p + vec3(0, .1, 0)), noise(p + vec3(0, 0, .1))) - k;
   return normalize(n - amount * 10. * (g - n * dot(g, n)));
 }
-vec3 lampColor() { return WARM * uGlow * 6.; }
+vec3 lampColor() { return WARM * uGlow * 5.5; }
 
 Mat material(vec3 p, vec3 n, float id) {
-  Mat m = Mat(vec3(.2), .7, .04, 0., vec3(0), n); float k = noise(p * 3.), f = noise(p * 40.);
-  if (id == MOSS) {
-    float h = p.y - ground(p.xz); m.color = mix(vec3(.030, .022, .014), mix(vec3(.05, .10, .022), vec3(.15, .17, .035), k), smoothstep(.0, .055, h)) * (.6 + .8 * f);
-    float shore = smoothstep(.09, .0, p.y - LEVEL); m.color *= 1. - .6 * shore; m.rough = mix(.75, .32, shore); m.thin = .35 * (1. - shore);
+  Mat m = Mat(vec3(.2), .6, .05, 0., vec3(0), n);
+  float k = noise(p * 3.), f = noise(p * 37.);
+  if (id == ROCK) {
+    float h = p.y - ground(p.xz);
+    vec3 base = mix(vec3(.032, .035, .042), vec3(.080, .078, .070), k) * (.62 + .52 * f);
+    float moss = smoothstep(.55, .92, n.y) * smoothstep(.12, .40, h) * smoothstep(.30, .68, noise(p.xz * 1.4 + 4.));
+    base = mix(base, vec3(.042, .082, .028) * (.6 + f), moss * (1. - .45 * uStorm));
+    m.color = base; m.rough = mix(.56, .22, clamp(.12 + .8 * uStorm, 0., 1.)); m.wet = .035 + .05 * uStorm;
+    m.n = bump(n, p, .09, .16);
+  } else if (id == BOULDER) {
+    m.color = mix(vec3(.030, .034, .040), vec3(.070, .070, .066), noise(p * 8.)) * (.65 + .5 * f);
+    float moss = smoothstep(.45, .85, n.y + .4 * noise(p * 3.)); m.color = mix(m.color, vec3(.040, .075, .028), moss * (1. - .4 * uStorm));
+    m.rough = mix(.5, .24, clamp(.15 + .8 * uStorm, 0., 1.)); m.wet = .035 + .05 * uStorm; m.n = bump(n, p, .07, .2);
+  } else if (id == FAR) {
+    m.color = vec3(.020, .027, .036); m.rough = .8; m.wet = .05;
   } else if (id == WATER) {
-    vec2 g = vec2(0); for (int i = 0; i < 2; i++) { vec2 c = vec2(1.15, .8) - vec2(.8, -.35) * float(i), v = p.xz - c; float l = length(v), a = fract(uTime * .45 + float(i) * .55) * 1.6; g += v / l * sin((l - a * .8) * 60.) * exp(-pow((l - a * .8) * 9., 2.)) * (1.6 - a) * .05; }
-    m.color = vec3(.010, .012, .010); m.rough = .02; m.n = normalize(vec3(g.x, 1, g.y) + .012 * vec3(noise(p.xz * 6. + uTime * .4) - .5, 0, noise(p.zx * 6. - uTime * .3) - .5));
-  } else if (id == STONE) {
-    m.color = mix(vec3(.05, .055, .06), vec3(.13, .12, .11), noise(p * 7.)) * (.6 + .7 * f); m.n = bump(n, p, .05, .10); m.rough = mix(.3, .55, noise(p * 9.)); m.wet = .06;
-    float moss = smoothstep(.55, .85, n.y + .45 * noise(p * 11.) - .15); m.color = mix(m.color, vec3(.07, .11, .025) * (.5 + f), moss); m.rough = mix(m.rough, .8, moss);
-  } else if (id == BARK) {
-    m.color = mix(vec3(.035, .026, .020), vec3(.11, .082, .06), noise(p * vec3(14, 4, 14))); m.n = bump(n, p, .05, .3); m.rough = .42; m.wet = .05;
-    float moss = smoothstep(.35, .75, n.y + .5 * k); m.color = mix(m.color, vec3(.045, .08, .02) * (.5 + f), moss); m.rough = mix(m.rough, .85, moss);
-  } else if (id == CAP) {
-    float under = smoothstep(.0, -.3, n.y); m.color = mix(vec3(.15, .085, .085), vec3(.32, .20, .15), noise(p * 7.) * .6 + .4 * f);
-    m.color = mix(m.color, vec3(.5, .36, .24), under); m.rough = mix(.16, .6, under); m.wet = .05; m.thin = .4; m.n = bump(n, p, .02, .08);
-  } else if (id == STALK) { m.color = vec3(.46, .38, .28) * (.7 + .5 * noise(p * vec3(60, 6, 60))); m.thin = .35; }
-  else if (id == GRASS) { m.color = mix(vec3(.05, .10, .025), vec3(.14, .17, .04), k); m.rough = .35; m.thin = .7; }
-  else if (id == STEM) { m.color = vec3(.10, .17, .05); m.rough = .35; m.thin = .7; }
-  else if (id == PETAL) {
-    vec3 q = p - uLight; float up = clamp(length(q) / .24, 0., 1.), vein = .7 + .3 * sin(atan(q.z, q.x) * 48.) * up;
-    m.color = vec3(.05, .02, .018); m.rough = .4;
-    m.emit = mix(vec3(1., .60, .20), vec3(1., .17, .035), up) * vein * (uGlow + .01) * mix(5., 1.25, sqrt(up)) * (.6 + .4 * abs(n.y));
-  } else if (id == SEED) { m.color = vec3(.5, .3, .1); m.emit = vec3(1., .66, .28) * (.06 + 9. * uGlow); }
-  else if (id == SKIN || id == EYE) {
-    vec3 q = (p - uHeadPos) * uHead, e = eyeSpace(q);
-    if (id == SKIN) {
-      float a = atan(q.x, q.z + .03), up = smoothstep(.36, .70, q.y + .05 * sin(a * 9.) + .05 * noise(vec2(a * 14., q.y * 3.)));
-      m.color = mix(vec3(.74, .58, .40), vec3(.36, .10, .13), up) * (.86 + .2 * noise(vec2(a * 30., q.y * 5.)));
-      m.color = mix(m.color, vec3(.74, .20, .13), (.30 + .45 * uFace.z) * smoothstep(.13, .02, length(vec3(abs(q.x), q.yz) - vec3(.27, .165, .29))));   // cheeks
-      m.color *= 1. - .6 * smoothstep(.016, .002, eyelid(e)) * smoothstep(.03, .01, length(e) - EYESIZE);      // a dark line along the eyelid
-      m.rough = .42; m.thin = .45; m.n = bump(n, vec3(a * .4, q.y * .3, 0), .012, .03 * smoothstep(.7, .5, q.y));
-    } else {
-      vec3 g = vec3(sin(uGaze.x) * cos(uGaze.y), sin(uGaze.y), cos(uGaze.x) * cos(uGaze.y)), v = normalize(q - vec3(sign(q.x), 1., 1.) * EYEPOS);
-      float a = acos(clamp(dot(v, g), -1., 1.)), pupil = .40 + .08 * uFace.w, ring = noise(vec2(atan(v.y - g.y, v.x - g.x) * 7., 2.));
-      vec3 iris = mix(vec3(.10, .035, .012), vec3(.62, .26, .05), smoothstep(.2, -.35, v.y - g.y) * .8 + .25 * ring);
-      m.color = mix(vec3(.74, .70, .62), iris * smoothstep(.86, .72, a), smoothstep(.86, .80, a)); m.color *= smoothstep(pupil, pupil + .05, a) + .01;
-      m.emit = iris * .22 * uFace.w * smoothstep(.84, .7, a) * smoothstep(pupil, pupil + .06, a);
-      m.emit += vec3(1., .93, .82) * (.25 + 1.6 * uFace.w) * smoothstep(.985, .992, dot(v, normalize(g + vec3(-.32, .42, 0))));      // the small light that makes him alive
-      m.rough = .03; m.wet = .045;
-    }
-  } else if (id == COAT) {
-    vec3 q = (p - uBodyPos) * uBody; float a = atan(q.x, q.z), v = abs(fract(a * 7. / 6.2832) - .5);
-    m.color = mix(vec3(.02, .055, .014), vec3(.045, .11, .022), smoothstep(.1, .5, v)) * (.85 + .3 * noise(vec2(a * 40., q.y * 9.))); m.color = mix(m.color, vec3(.10, .16, .045), smoothstep(.475, .49, v)); m.rough = .6; m.thin = .5; m.n = bump(n, p, .03, .06);
+    float e = .06, h0 = waveH(p.xz), hx = waveH(p.xz + vec2(e, 0.)), hz = waveH(p.xz + vec2(0., e));
+    vec3 wn = normalize(vec3(-(hx - h0) / e, 1., -(hz - h0) / e));
+    vec2 rp = p.xz * 5. + vec2(uTime * .7, -uTime * .5);
+    wn = normalize(wn + vec3(noise(rp) - .5, 0., noise(rp + 7.) - .5) * .30 * uRain);
+    m.n = wn;
+    float rr = length(p.xz);
+    float shore = smoothstep(4.9, 3.2, rr);
+    float fn = noise(p.xz * 3.4 + vec2(uTime * .5, uTime * .3));
+    float foam = clamp(shore * smoothstep(.42, .82, fn + .32 * uStorm) + smoothstep(.36, .72, fn) * .35 * uStorm * smoothstep(0., .10, h0), 0., 1.);
+    m.color = mix(vec3(.010, .025, .038), vec3(.26, .33, .37), foam);
+    m.rough = mix(.035, .55, foam); m.wet = .09;
+  } else if (id == TOWER) {
+    float y = p.y, streak = noise(vec3(atan(p.z, p.x) * 5., y * .65, 2.3));
+    float w1 = 1. - smoothstep(.25, .31, abs(y - 1.62) + .045 * (noise(p * vec3(4., 8., 4.)) - .5));
+    float w2 = 1. - smoothstep(.25, .31, abs(y - 3.20) + .045 * (noise(p * vec3(4., 8., 4.)) - .5));
+    vec3 col = mix(vec3(.50, .47, .40), vec3(.34, .088, .055), clamp(w1 + w2, 0., 1.));
+    col *= .70 + .42 * streak;
+    col = mix(col, vec3(.048, .072, .042), smoothstep(.95, .32, y) * .55 * (.5 + .5 * noise(p * 5.)));
+    m.color = col; m.rough = mix(.62, .27, .7 * uStorm); m.wet = .04 + .05 * uStorm; m.n = bump(n, p, .07, .09);
+    vec3 dl = PL - p; float d2 = dot(dl, dl), lam = max(dot(n, dl * inversesqrt(d2 + 1e-4)), 0.);
+    m.emit += vec3(1., .52, .20) * uLamp * (lam * 5.0 / (d2 + .65) + .04 / (d2 + .4));
+  } else if (id == IRON) {
+    m.color = mix(vec3(.032, .042, .052), vec3(.075, .055, .040), smoothstep(.55, .8, noise(p * 14.)));
+    m.rough = mix(.42, .26, uStorm); m.wet = .05 + .05 * uStorm;
+    vec3 dl = PL - p; float d2 = dot(dl, dl), lam = max(dot(n, dl * inversesqrt(d2 + 1e-4)), 0.);
+    m.emit += vec3(1., .52, .20) * uLamp * (lam * 6.5 / (d2 + .40) + .05 / (d2 + .3));
+  } else if (id == ROOF) {
+    vec3 col = mix(vec3(.028, .095, .085), vec3(.05, .13, .11), noise(p * vec3(9., 3., 9.))) * (.6 + .5 * f);
+    m.color = mix(col, vec3(.10, .045, .03), smoothstep(.6, .85, noise(p * 6. + 2.)) * .5);
+    m.rough = mix(.5, .24, .8 * uStorm); m.wet = .05 + .05 * uStorm; m.n = bump(n, p, .05, .12);
+    vec3 dl = PL - p; float d2 = dot(dl, dl), lam = max(dot(n, dl * inversesqrt(d2 + 1e-4)), 0.);
+    m.emit += vec3(1., .52, .20) * uLamp * (lam * 4.5 / (d2 + .5) + .06 / (d2 + .35));
+  } else if (id == LAMP) {
+    vec3 q = p - PL; float g = smoothstep(.0, .25, length(q));
+    m.color = vec3(.19, .20, .19); m.rough = .08; m.wet = .08;
+    m.emit = mix(vec3(1., .88, .66), vec3(1., .55, .20), g) * (uLamp * 15. + .03) * (.80 + .20 * sin(atan(q.z, q.x) * 6.));
+  } else if (id == WOOD) {
+    float plank = smoothstep(.012, .004, abs(fract(p.x * 7. + .5) - .5) - .012);
+    vec3 col = mix(vec3(.030, .085, .092), vec3(.085, .17, .17), noise(p * 9.)) * (.65 + .4 * f);
+    col = mix(col, vec3(.02, .03, .035), plank * .7);
+    col = mix(col, vec3(.20, .09, .04), smoothstep(.62, .85, noise(p * 11. + 3.)) * .6);
+    m.color = col; m.rough = .4; m.wet = .05 + .05 * uStorm; m.n = bump(n, p, .04, .12);
+  } else if (id == WINDOW) {
+    m.color = vec3(.03); m.rough = .2;
+    float fl = .86 + .14 * sin(uTime * 9. + sin(uTime * 2.3) * 2.);
+    m.emit = vec3(1., .58, .24) * (uLamp * 2.4 * fl + .02);
+  } else if (id == PETAL) {
+    vec3 q = p - uLight; float up = clamp(length(q) / .22, 0., 1.);
+    float vein = .72 + .28 * sin(atan(dot(q, cross(vec3(0, 1, 0), vec3(.2, .82, .53))), dot(q, vec3(.2, .82, .53))) * 44.) * up;
+    m.color = vec3(.42, .26, .08); m.rough = .38; m.thin = .55;
+    m.emit = mix(vec3(1., .66, .22), vec3(1., .36, .07), up) * vein * (.30 + 2.05 * uGlow) * (.92 + .12 * uBloom);
+  } else if (id == SEED) {
+    m.color = vec3(.4, .25, .1); m.emit = vec3(1., .64, .24) * (.35 + 4.8 * uGlow);
+  } else if (id == STEM) {
+    m.color = vec3(.085, .15, .045); m.rough = .4; m.thin = .55;
   } else if (id == LEAF) {
-    vec3 q = (p - uHeadPos) * uHead; vec2 b = bend(q.yz, vec2(.74, -.03), uLeafB.yz, uLeafC.yz); float x = q.x - uLeafC.x * b.y * b.y;
-    float vein = smoothstep(.10, .0, abs(fract(b.y * 9. - abs(x) * 5.) - .5)) * .6 + smoothstep(.010, .004, abs(x));
-    m.color = mix(vec3(.09, .20, .035), vec3(.26, .34, .10), min(vein, 1.)); m.rough = .22; m.wet = .05; m.thin = .9; m.n = bump(n, p, .03, .06);
-  } else if (id == ROOT) { m.color = vec3(.55, .38, .24) * (.7 + .5 * noise(p * vec3(30, 60, 30))); m.thin = .2; m.rough = .5; }
-  else if (id == DROP) { m.color = vec3(.02); m.rough = .02; m.wet = .10; m.emit = 1.6 * COLD * smoothstep(.1, -.9, n.y) + vec3(3) * smoothstep(.93, .97, dot(n, normalize(vec3(.5, .6, .6)))) + .5 * WARM * uGlow; }
+    m.color = mix(vec3(.07, .16, .03), vec3(.19, .27, .07), noise(p * 30.)); m.rough = .3; m.thin = .75;
+  } else if (id == CAN) {
+    vec3 rust = mix(vec3(.30, .32, .34), vec3(.21, .095, .04), smoothstep(.52, .80, noise(p * 9.5 + 2.)));
+    float band = smoothstep(.055, .035, abs(p.y - .60));
+    m.color = mix(rust, vec3(.50, .44, .30) * (.7 + .3 * noise(p * 20.)), band * .75);
+    m.rough = .32; m.wet = .06 + .04 * uStorm; m.n = bump(n, p, .03, .07);
+  } else if (id == SOIL) {
+    m.color = vec3(.040, .028, .018) * (.6 + .6 * f); m.rough = .92; m.wet = .05 + .05 * uStorm;
+  } else if (id == WCAN) {
+    m.color = mix(vec3(.045, .15, .16), vec3(.20, .09, .04), smoothstep(.58, .82, noise(p * 22.))); m.rough = .36; m.wet = .06;
+  } else if (id == STICK) {
+    m.color = vec3(.10, .065, .045) * (.7 + .5 * f); m.rough = .42; m.wet = .06;
+  } else if (id == CANOPY) {
+    vec3 q = (p - uUmbPos) * uUmbM; float ang = atan(q.z, q.x);
+    vec2 cell = floor(vec2(q.y * 8.5, ang * 1.7 + 4.)); float pc = hash(vec2(cell.x + 11., cell.y + 3.));
+    float patch = step(.80, pc) * smoothstep(.88, .92, q.y) * smoothstep(1.24, 1.20, q.y);
+    vec3 col = mix(vec3(.44, .050, .035), vec3(.62, .54, .37) * (.85 + .2 * f), patch);
+    float rib = smoothstep(.42, .50, abs(fract(ang * 1.2732 + .12) - .5));
+    col *= 1. - .22 * rib * uUmbOpen;
+    col *= .86 + .22 * noise(p * 24.);
+    m.color = col; m.rough = mix(.30, .20, uStorm); m.wet = .06; m.thin = .22; m.n = bump(n, p, .04, .06);
+  } else if (id == SKIN) {
+    vec3 qh = (p - uHeadPos) * uHead;
+    vec3 col = mix(vec3(.44, .155, .050), vec3(.11, .08, .055), smoothstep(.60, .72, noise(p * 23.)));
+    float faceZone = smoothstep(.134, .148, qh.z) * smoothstep(.128, .094, abs(qh.y)) * smoothstep(.180, .152, abs(qh.x));
+    col = mix(col, vec3(.58, .525, .415) * (.86 + .22 * k), faceZone);
+    vec2 ck = vec2(abs(qh.x) - .120, qh.y + .050);
+    col = mix(col, vec3(.62, .17, .10), faceZone * uFace.z * smoothstep(.038, .010, length(ck)) * .65);
+    vec3 e = eyeSpace(qh);
+    col *= 1. - .55 * smoothstep(.016, .002, eyelid(e)) * smoothstep(.032, .008, length(e) - EYES);
+    m.color = col; m.rough = mix(.44, .22, uSoak); m.wet = .035 + .06 * uSoak; m.thin = .22; m.n = bump(n, p, .035, .04);
+  } else if (id == PLATE) {
+    m.color = vec3(.55, .50, .39) * (.80 + .30 * noise(p * 36.)); m.rough = .40; m.wet = .04 + .05 * uSoak;
+  } else if (id == HEART) {
+    m.color = vec3(.45, .28, .12); m.rough = .15;
+    m.emit = vec3(1., .55, .20) * (.10 + 4.2 * uHeart);
+  } else if (id == ANT) {
+    m.color = vec3(.5, .3, .1); m.emit = vec3(1., .58, .22) * (.18 + 2.5 * uHeart);
+  } else if (id == LIMB) {
+    m.color = vec3(.050, .062, .078) * (.75 + .45 * f); m.rough = mix(.36, .22, uSoak); m.wet = .04 + .06 * uSoak;
+  } else if (id == HAND) {
+    m.color = vec3(.42, .375, .285) * (.82 + .25 * k); m.rough = .42; m.wet = .04 + .05 * uSoak;
+  } else if (id == FOOT) {
+    m.color = vec3(.038, .045, .055); m.rough = .55; m.wet = .04 + .05 * uSoak;
+  } else if (id == EYE) {
+    vec3 q = (p - uHeadPos) * uHead; vec3 e = eyeSpace(q);
+    vec3 g = vec3(sin(uGaze.x) * cos(uGaze.y), sin(uGaze.y), cos(uGaze.x) * cos(uGaze.y));
+    vec3 ec = vec3(sign(q.x) * EYEP.x, EYEP.y, EYEP.z), v = normalize(q - ec);
+    float a = acos(clamp(dot(v, g), -1., 1.)), pupil = .40 + .08 * uFace.w;
+    float ring = noise(vec2(atan(v.y - g.y, v.x - g.x) * 7., 2.));
+    vec3 iris = mix(vec3(.12, .045, .012), vec3(.85, .42, .09), smoothstep(.2, -.35, v.y - g.y) * .8 + .25 * ring);
+    m.color = mix(vec3(.74, .70, .62), iris * smoothstep(.86, .72, a), smoothstep(.86, .80, a));
+    m.color *= smoothstep(pupil, pupil + .05, a) + .01;
+    m.emit = iris * .25 * uFace.w * smoothstep(.84, .70, a) * smoothstep(pupil, pupil + .06, a);
+    m.emit += vec3(1., .93, .82) * (.25 + 1.6 * uFace.w) * smoothstep(.985, .992, dot(v, normalize(g + vec3(-.32, .42, 0.))));
+    m.rough = .03; m.wet = .045;
+  } else if (id == BOAT) {
+    m.color = mix(vec3(.085, .032, .026), vec3(.07, .05, .03), smoothstep(.45, .65, noise(p * 6.))); m.rough = .4; m.wet = .08;
+  } else if (id == BOATLAMP) {
+    float fl = .85 + .15 * sin(uTime * 9. + sin(uTime * 3.));
+    m.color = vec3(.5, .3, .1); m.emit = vec3(1., .56, .20) * (3.6 * fl);
+  }
   return m;
 }
 
-// Fog colour. The bright part behind the trees is the moon: it also draws the cold line around everything.
+// ---------- sky, fog colour and lightning ----------
 vec3 sky(vec3 d) {
-  float m = max(dot(d, normalize(vec3(-.35, .42, -.84))), 0.);
-  return COLD * (.13 + .30 * smoothstep(-.3, .8, d.y) + .55 * pow(m, 5.) + 1.5 * pow(m, 22.));
+  float y = max(d.y, 0.);
+  vec2 hd = d.xz / (abs(d.y) + .38);
+  float cl = noise(hd * 1.25 + vec2(uTime * .018, 0.));
+  cl = smoothstep(.34, .74, cl);
+  float cl2 = noise(hd * 3.1 - vec2(uTime * .030, 1.7));
+  vec3 dusk = mix(vec3(.040, .070, .110), vec3(.095, .165, .265), smoothstep(0., .5, y));
+  float glow = max(dot(normalize(d.xz + 1e-4), normalize(vec2(-.55, -.83))), 0.);
+  dusk += vec3(.60, .30, .14) * .30 * pow(glow, 3.) * exp(-y * 7.);
+  dusk = mix(dusk, vec3(.15, .20, .27), cl * .55);
+  vec3 storm = mix(vec3(.011, .018, .030), vec3(.032, .050, .078), smoothstep(0., .6, y));
+  storm += vec3(.030, .045, .065) * cl * .9 + vec3(.05, .062, .078) * cl2 * .4;
+  vec3 c = mix(dusk, storm, uStorm);
+  c += vec3(.55, .65, .85) * uFlash * (.25 + .75 * cl) * (1. - .45 * smoothstep(.3, .9, y));
+  return c;
 }
 
-// Small lights in the air: dust near the lamp, and the other flowers that wake up far away.
-const vec3 FAR[9] = vec3[](vec3(1.9, .75, -1.7), vec3(-3.9, 1.0, -1.6), vec3(-.55, 1.0, -3.3), vec3(2.7, 1.2, -3.2), vec3(-5.2, 1.35, -3.0), vec3(.35, 1.1, -4.3), vec3(3.7, 2.2, -4.2), vec3(.2, 2.75, -5.0), vec3(-6.0, 2.1, -5.0));
+// ---------- sparks: rain, the lamp beam, the boat lantern, water drops, dust ----------
 vec3 sparks(vec3 o, vec3 d, float t) {
   vec3 s = vec3(0);
-  for (int i = 0; i < 9; i++) {
-    float on = smoothstep(float(i), float(i) + 1.6, uWake * 10.6); vec3 v = FAR[i] - o; float k = dot(v, d), q = length(v - d * k);
-    if (k < t) s += on * vec3(1., .55, .2) * exp(-k * FOG) * (7. * smoothstep(.10, .05, q) + .035 / (q * q + .015));
+  // watering stream: droplets falling from the spout to the soil
+  if (uWater > .01) {
+    vec3 a = vec3(1.13, .72, 1.48), b = vec3(1.50, .74, 1.31);
+    for (int i = 0; i < 7; i++) {
+      float ph = fract(uTime * 1.9 + float(i) / 7.);
+      float on = smoothstep(0., .15, uWater) * smoothstep(1., .8, ph);
+      vec3 c = mix(a, b, ph) + vec3(0., .17 * sin(3.1416 * ph), 0.);
+      vec3 v = c - o; float k = dot(v, d), q = length(v - d * k);
+      if (k < t) s += vec3(.55, .70, .85) * 1.25 * on * exp(-pow(q / (.011 + .0025 * k), 2.));
+    }
   }
-  for (int i = 0; i < 26; i++) {
-    vec3 h = vec3(hash(vec2(i, 1)), hash(vec2(i, 2)), hash(vec2(i, 3))), c = vec3(-1.6, .1, -1.3) + vec3(3.4, 1.7, 2.6) * fract(h + uTime * vec3(.008, .012, .006) * (h.zxy + .3)) + .05 * sin(uTime * .9 + h * 40.);
-    vec3 v = c - o; float k = dot(v, d), q = length(v - d * k), l = length(c - uLight);
-    if (k < t) s += (WARM * uGlow * .9 / (l * l + .12) + COLD * .25) * exp(-pow(q / (.005 + .004 * h.x), 2.));
+  // rain streaks in the air (blocked by the umbrella and roof, because they only count before the hit)
+  if (uRain > .01) {
+    vec3 wind = vec3(.28 + .34 * uStorm, 0., .09);
+    for (int i = 0; i < 24; i++) {
+      float h1 = hash(vec2(float(i), 7.)), h2 = hash(vec2(float(i), 13.)), h3 = hash(vec2(float(i), 29.));
+      float on = smoothstep(0., .18, uRain - .12 * h3);
+      if (on > 0.) {
+        float sp = 8.5 + 3.5 * h1;
+        float y = 7.4 - mod(uTime * sp + h2 * 17., 7.4);
+        vec2 xz = vec2(h1 - .5, h2 - .5) * vec2(13., 12.) + vec2(.2, -.6);
+        float len = .38 + .30 * h3;
+        vec3 a = vec3(xz.x + wind.x * (y + len), y + len, xz.y + wind.z * (y + len));
+        vec3 b = vec3(xz.x + wind.x * y, y, xz.y + wind.z * y);
+        vec3 ba = b - a, oa = o - a;
+        float baba = dot(ba, ba), u = dot(d, ba), rdoa = dot(d, oa), baoa = dot(ba, oa);
+        float sn = clamp((baoa - rdoa * u) / max(baba - u * u, 1e-4), 0., 1.);
+        float tn = sn * u - rdoa; tn = clamp(tn, 0., t);
+        sn = clamp((baoa + tn * u) / baba, 0., 1.);
+        vec3 pc = o + d * tn - (a + ba * sn); float q2 = dot(pc, pc);
+        float rad = .010 + .0026 * tn;
+        vec3 mid = a + ba * (sn * .5);
+        float warm = 1. + uLamp * 9. * exp(-dot(mid - PL, mid - PL) * .55);
+        s += vec3(.42, .58, .78) * 1.05 * on * warm * exp(-q2 / (rad * rad)) * exp(-tn * FOG) * (.55 + .45 * h3);
+      }
+    }
+  }
+  // the lighthouse lamp: halo and rotating beam
+  if (uLamp > .003) {
+    vec3 v = PL - o; float k = dot(v, d), q = length(v - d * k);
+    if (k > 0. && k < t) s += WARM * uLamp * exp(-k * FOG) * (smoothstep(.42, .26, q) * 5. + .05 / (q * q + .025));
+    float ba = uTime * .95 + 1.3;
+    vec3 bd = normalize(vec3(sin(ba), -.065, cos(ba)));
+    vec3 w0 = o - PL;
+    float b = dot(d, bd), dd = dot(d, w0), db = dot(bd, w0), den = max(1. - b * b, 1e-3);
+    float sc = clamp((db - b * dd) / den, .35, 24.), tc = (b * db - dd) / den;
+    if (tc > 0. && tc < t) {
+      vec3 qq = o + d * tc - PL - bd * sc; float rad = .085 + .088 * sc;
+      s += WARM * uLamp * .62 * exp(-dot(qq, qq) / (rad * rad)) * exp(-sc * .105) * smoothstep(.35, 1.1, sc) * exp(-tc * FOG);
+    }
+  }
+  // the little lantern on the boat far out
+  {
+    vec3 bl = boatPos() + vec3(.08, .97, .14);
+    vec3 v = bl - o; float k = dot(v, d), q = length(v - d * k);
+    if (k > 0. && k < t) {
+      float fl = .85 + .15 * sin(uTime * 9. + sin(uTime * 3.));
+      s += vec3(1., .56, .22) * (2.6 * fl) * exp(-k * FOG) * (smoothstep(.16, .05, q) + .012 / (q * q + .012));
+    }
+  }
+  // warm dust motes around Sunny
+  for (int i = 0; i < 8; i++) {
+    vec3 h = vec3(hash(vec2(float(i), 41.)), hash(vec2(float(i), 43.)), hash(vec2(float(i), 47.)));
+    vec3 c = uLight + (h - .5) * vec3(1.0, .72, 1.0) + .045 * sin(uTime * .8 + h * 30.);
+    vec3 v = c - o; float k = dot(v, d), q = length(v - d * k);
+    if (k < t) s += vec3(1., .60, .25) * uGlow * .30 * exp(-pow(q / (.008 + .003 * h.x), 2.)) * exp(-k * FOG);
   }
   return s;
 }
