@@ -129,6 +129,7 @@ jobs:
           if mode == "all":
               fr = list(range(shard, total, shards))
           else:
+              if "," not in mode: mode = mode + ","
               fr = [int(x) for x in mode.replace(" ", "").split(",") if x != ""]
               fr = [f for i, f in enumerate(fr) if i % shards == shard]
           open("framelist.txt", "w").write(",".join(map(str, fr)))
