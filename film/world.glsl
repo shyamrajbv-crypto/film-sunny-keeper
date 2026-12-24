@@ -8,7 +8,7 @@
 //   sparks(o,d,t)    small lights in the air: rain, lamp beam, boat lantern, drops, dust
 // One Umbrella: a tiny robot lighthouse keeper, his glowing flower Sunny, a storm, and one red umbrella.
 
-uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater, uFlame;
+uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater, uFlame, uStudio;
 uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uUmbPos, uFlamePos;
 uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn, uUmbM;
 uniform vec4 uFace;      // open, sad, happy, bright
@@ -22,7 +22,7 @@ const vec3 WARM = vec3(1., .50, .16), COLD = vec3(.16, .30, .46);
 const float ROCK = 1., WATER = 2., IRON = 3., TOWER = 4., WOOD = 5., WINDOW = 6., PETAL = 7., SEED = 8., STEM = 9.,
             CAN = 10., SOIL = 11., LEAF = 12., SKIN = 13., PLATE = 14., HEART = 15., EYE = 16., ANT = 17., LIMB = 18.,
             HAND = 19., FOOT = 20., CANOPY = 21., STICK = 22., LAMP = 23., ROOF = 24., BOAT = 25., BOATLAMP = 26.,
-            FAR = 27., BOULDER = 28., WCAN = 29.;
+            FAR = 27., BOULDER = 28., WCAN = 29., STUDIO = 30.;
 
 // ---------- small tools ----------
 float hash(ivec3 q) { uint n = uint(q.x) * 1597334677u ^ uint(q.y) * 3812015801u ^ uint(q.z) * 2798796415u; n = (n ^ (n >> 15)) * 2246822519u; n ^= n >> 13; return float(n >> 8) / 16777216.; }
@@ -262,6 +262,13 @@ void boatSDF(vec3 p, inout vec2 r) {
 }
 
 vec2 map(vec3 p) {
+  // studio: Bolt alone on a neutral floor, for the character audition
+  if (uStudio > .5) {
+    vec2 r = vec2(p.y - .5, STUDIO);
+    float bb = length(p - uBodyPos - vec3(0., .30, 0.)) - .72;
+    if (bb > .18) add(r, bb * .8, SKIN); else bolt(p, r);
+    return r;
+  }
   vec2 r = place(p);
   // lighthouse
   float tb = length(p - vec3(0., 3.05, 0.)) - 3.95;
@@ -283,11 +290,17 @@ vec3 bump(vec3 n, vec3 p, float size, float amount) {
   p /= size; float k = noise(p); vec3 g = vec3(noise(p + vec3(.1, 0, 0)), noise(p + vec3(0, .1, 0)), noise(p + vec3(0, 0, .1))) - k;
   return normalize(n - amount * 10. * (g - n * dot(g, n)));
 }
-vec3 lampColor() { return WARM * uGlow * 5.5; }
+vec3 lampColor() { if (uStudio > .5) return vec3(1., .87, .73) * uGlow * 6.2; return WARM * uGlow * 5.5; }
 
 Mat material(vec3 p, vec3 n, float id) {
   Mat m = Mat(vec3(.2), .6, .05, 0., vec3(0), n);
   float k = noise(p * 3.), f = noise(p * 37.);
+  if (id == STUDIO) {
+    float rr = length(p.xz);
+    m.color = mix(vec3(.20, .225, .26), vec3(.085, .10, .125), smoothstep(.5, 4.5, rr)) * (.92 + .08 * noise(p * 5.));
+    m.rough = .84; m.wet = .0;
+    return m;
+  }
   if (id == ROCK) {
     float h = p.y - ground(p.xz);
     vec3 base = mix(vec3(.032, .035, .042), vec3(.080, .078, .070), k) * (.62 + .52 * f);
@@ -430,6 +443,7 @@ Mat material(vec3 p, vec3 n, float id) {
 
 // ---------- sky, fog colour and lightning ----------
 vec3 sky(vec3 d) {
+  if (uStudio > .5) { float h = smoothstep(-.15, .6, d.y); return mix(vec3(.060, .072, .094), vec3(.155, .185, .225), h) + vec3(.04, .05, .065) * smoothstep(.1, .7, d.y); }
   float y = max(d.y, 0.);
   vec2 hd = d.xz / (abs(d.y) + .38);
   float cl = noise(hd * 1.25 + vec2(uTime * .018, 0.));
@@ -449,6 +463,7 @@ vec3 sky(vec3 d) {
 // ---------- sparks: rain, the lamp beam, the boat lantern, water drops, dust ----------
 vec3 sparks(vec3 o, vec3 d, float t) {
   vec3 s = vec3(0);
+  if (uStudio > .5) return s;
   // watering stream: droplets falling from the spout to the soil
   if (uWater > .01) {
     vec3 a = vec3(1.13, .72, 1.48), b = vec3(1.50, .74, 1.31);
@@ -506,7 +521,7 @@ vec3 sparks(vec3 o, vec3 d, float t) {
     vec3 v = bl - o; float k = dot(v, d), q = length(v - d * k);
     if (k > 0. && k < t) {
       float fl = .85 + .15 * sin(uTime * 9. + sin(uTime * 3.));
-      s += vec3(1., .58, .24) * (4.4 * fl) * exp(-k * FOG) * (smoothstep(.22, .07, q) + .020 / (q * q + .014));
+      s += vec3(1., .58, .24) * (4.0 * fl) * exp(-k * FOG) * (smoothstep(.17, .055, q) + .013 / (q * q + .016));
     }
   }
   // the match flame in Bolt's hands at the lantern
@@ -514,7 +529,7 @@ vec3 sparks(vec3 o, vec3 d, float t) {
     vec3 v = uFlamePos - o; float k = dot(v, d), q = length(v - d * k);
     if (k > 0. && k < t) {
       float fl = .82 + .18 * sin(uTime * 31. + sin(uTime * 5.3) * 2.) * sin(uTime * 13.);
-      s += vec3(1., .60, .22) * uFlame * fl * exp(-k * FOG) * (smoothstep(.16, .045, q) * 2.6 + .014 / (q * q + .003) * 2.2 + smoothstep(.032, .010, q) * 7. * vec3(.5, .25, .05));
+      s += vec3(1., .60, .22) * uFlame * fl * exp(-k * FOG) * (smoothstep(.105, .032, q) * 2.4 + .008 / (q * q + .002) * 2.0 + smoothstep(.022, .007, q) * 7. * vec3(.5, .25, .05));
     }
   }
   // warm dust motes around Sunny
