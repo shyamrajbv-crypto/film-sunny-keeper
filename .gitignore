@@ -4,3 +4,5 @@ __pycache__/
 frames*/
 *.tmp
 node_modules/
+renders/
+__pycache__/

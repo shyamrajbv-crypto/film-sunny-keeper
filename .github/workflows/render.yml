@@ -38,6 +38,9 @@ on:
       sound:
         description: 'Optional wav to mux into the film'
         default: ''
+      backend:
+        description: 'CPU renderer: swiftshader or gl (Mesa llvmpipe)'
+        default: 'swiftshader'
       sheet_cols:
         default: '5'
       sheet_step:
@@ -106,6 +109,7 @@ jobs:
       SHARDS: ${{ inputs.shards }}
       SHARD: ${{ matrix.shard }}
       MOTION: ${{ inputs.motion }}
+      BACKEND: ${{ inputs.backend }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -135,12 +139,16 @@ jobs:
           open("framelist.txt", "w").write((",".join(map(str, fr)) + ",") if fr else "")
           print(len(fr), "frames:", open("framelist.txt").read()[:300])
           PY
-      - name: Render on CPU (SwiftShader)
+      - name: Mesa GL libraries
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1-mesa-dri libegl1 libgles2 libglx-mesa0 >/dev/null 2>&1 || true
+      - name: Render on CPU
         run: |
           LIST="$(cat framelist.txt)"
+          FLAGS="--cpu"; export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          if [ "$BACKEND" = "gl" ]; then FLAGS="--gl"; fi
           EXTRA=""
           if [ "$MOTION" = "true" ] && [ "$SHARD" = "0" ]; then EXTRA="--motion motion.json"; fi
-          if [ -n "$LIST" ]; then python scripts/render.py "$PAGE" "out_frames" "$W" "$H" "$SAMPLES" "$LIST" $EXTRA --cpu; else echo "no frames for this shard"; fi
+          if [ -n "$LIST" ]; then python scripts/render.py "$PAGE" "out_frames" "$W" "$H" "$SAMPLES" "$LIST" $EXTRA $FLAGS; else echo "no frames for this shard"; fi
           ls out_frames 2>/dev/null | wc -l
       - name: Timing probe (info)
         if: always()

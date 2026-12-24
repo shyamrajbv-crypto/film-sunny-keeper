@@ -3,7 +3,8 @@
 Uses Vulkan, because Windows compiles big scenes very slowly without it. Add --cpu to draw without a graphics card (slow). The page offers init(w,h) and frame(i,samples) -> base64 jpg."""
 import sys, os, json, base64, time, functools, threading, http.server
 from playwright.sync_api import sync_playwright
-cpu = "--cpu" in sys.argv; A = [a for a in sys.argv[1:] if a != "--cpu"]; motion = None
+cpu = "--cpu" in sys.argv; gl = "--gl" in sys.argv; motion = None
+A = [a for a in sys.argv[1:] if a not in ("--cpu", "--gl")]
 if "--motion" in A[:-1]: i = A.index("--motion"); motion = A[i + 1]; del A[i:i + 2]
 if len(A) != 6: sys.exit(__doc__)
 page, out, w, h, n = os.path.abspath(A[0]), A[1], *map(int, A[2:5])
@@ -14,7 +15,7 @@ class Q(http.server.SimpleHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=os.path.dirname(page)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 with sync_playwright() as p:
-    b = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog"] if cpu else ["--use-angle=" + ("metal" if sys.platform == "darwin" else "vulkan"), "--enable-gpu", "--ignore-gpu-blocklist", "--force_high_performance_gpu", "--disable-gpu-watchdog"])
+    b = p.chromium.launch(channel="chrome", headless=True, args=(["--use-gl=angle", "--use-angle=gl", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl", "--disable-gpu-watchdog"] if gl else ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog"]) if (cpu or gl) else ["--use-angle=" + ("metal" if sys.platform == "darwin" else "vulkan"), "--enable-gpu", "--ignore-gpu-blocklist", "--force_high_performance_gpu", "--disable-gpu-watchdog"])
     pg = b.new_page(); pg.set_default_timeout(0)
     noise = lambda m: "GPU stall" in m.text or "voice.words.json" in m.location.get("url", "")   # a film without a voice is fine
     pg.on("console", lambda m: noise(m) or print("console", m.text[:1500]))

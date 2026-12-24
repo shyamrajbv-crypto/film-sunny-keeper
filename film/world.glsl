@@ -8,13 +8,14 @@
 //   sparks(o,d,t)    small lights in the air: rain, lamp beam, boat lantern, drops, dust
 // One Umbrella: a tiny robot lighthouse keeper, his glowing flower Sunny, a storm, and one red umbrella.
 
-uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uExpose, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater;
+uniform float uTime, uGlow, uLamp, uStorm, uRain, uFlash, uBloom, uDroop, uUmbOpen, uHeart, uSoak, uWater;
 uniform vec3 uLight, uBodyPos, uHeadPos, uFootL, uFootR, uHandL, uHandR, uUmbPos;
 uniform mat3 uBody, uHead, uFootLTurn, uFootRTurn, uUmbM;
 uniform vec4 uFace;      // open, sad, happy, bright
 uniform vec2 uGaze;      // where he looks
 
 const float FOG = .085;
+bool gShadow;
 const vec3 WARM = vec3(1., .50, .16), COLD = vec3(.16, .30, .46);
 
 // ids
@@ -372,8 +373,8 @@ Mat material(vec3 p, vec3 n, float id) {
   } else if (id == CANOPY) {
     vec3 q = (p - uUmbPos) * uUmbM; float ang = atan(q.z, q.x);
     vec2 cell = floor(vec2(q.y * 8.5, ang * 1.7 + 4.)); float pc = hash(vec2(cell.x + 11., cell.y + 3.));
-    float patch = step(.80, pc) * smoothstep(.88, .92, q.y) * smoothstep(1.24, 1.20, q.y);
-    vec3 col = mix(vec3(.44, .050, .035), vec3(.62, .54, .37) * (.85 + .2 * f), patch);
+    float pch = step(.80, pc) * smoothstep(.88, .92, q.y) * smoothstep(1.24, 1.20, q.y);
+    vec3 col = mix(vec3(.44, .050, .035), vec3(.62, .54, .37) * (.85 + .2 * f), pch);
     float rib = smoothstep(.42, .50, abs(fract(ang * 1.2732 + .12) - .5));
     col *= 1. - .22 * rib * uUmbOpen;
     col *= .86 + .22 * noise(p * 24.);
